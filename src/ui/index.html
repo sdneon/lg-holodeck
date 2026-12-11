@@ -1,0 +1,1294 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Holodeck for Looking Glass</title>
+<style>
+:root { --bg:#f6f5f2; --panel:#fff; --ink:#1d1d1b; --muted:#6b6a65; --line:#e2e0da; --accent:#2f6fde; --ok:#2e8b57; --warn:#b7791f; --bad:#c0392b; --chip:#efeee9; }
+@media (prefers-color-scheme: dark) { :root { --bg:#17181a; --panel:#202226; --ink:#e8e6e1; --muted:#9a988f; --line:#33363b; --accent:#6ea0ff; --ok:#5cc08a; --warn:#e0a84a; --bad:#ef6b5b; --chip:#2b2e33; } }
+* { box-sizing:border-box; }
+body { margin:0; font:14px/1.4 system-ui, "Segoe UI", sans-serif; background:var(--bg); color:var(--ink); }
+header { display:flex; gap:16px; align-items:center; flex-wrap:wrap; padding:12px 16px; border-bottom:1px solid var(--line); background:var(--panel); position:sticky; top:0; z-index:2; }
+header h1 { font-size:17px; margin:0; }
+.dev { color:var(--muted); }
+.dev b { color:var(--ink); }
+.job { margin-left:auto; min-width:260px; max-width:520px; flex:1; }
+.bar { height:6px; background:var(--chip); border-radius:3px; overflow:hidden; margin-top:4px; }
+.bar i { display:block; height:100%; background:var(--accent); width:0; transition:width .3s; }
+main { display:grid; grid-template-columns:minmax(0,1.3fr) minmax(0,1fr); gap:16px; padding:16px; }
+@media (max-width:900px) { main { grid-template-columns:1fr; } }
+section { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px; min-width:0; }
+h2 { font-size:15px; margin:0 0 10px; display:flex; gap:8px; align-items:baseline; }
+h2 small { color:var(--muted); font-weight:normal; }
+textarea, input { font:inherit; color:inherit; background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:6px 8px; }
+textarea { width:100%; height:54px; resize:vertical; }
+button { font:inherit; border:1px solid var(--line); background:var(--chip); color:var(--ink); border-radius:6px; padding:4px 10px; cursor:pointer; }
+button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+button:disabled { opacity:.45; cursor:default; }
+.row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+.grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(150px,1fr)); gap:10px; margin-top:12px; }
+.card { border:1px solid var(--line); border-radius:8px; overflow:hidden; display:flex; flex-direction:column; }
+.card img, .thumbph { width:100%; aspect-ratio:3/4; object-fit:cover; background:var(--chip); display:block; }
+.card .body { padding:6px 8px; display:flex; flex-direction:column; gap:4px; }
+.name { font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.chips { display:flex; gap:4px; flex-wrap:wrap; }
+.chip { font-size:12px; padding:1px 6px; border-radius:9px; background:var(--chip); color:var(--muted); }
+.chip.ready { color:var(--ok); } .chip.error { color:var(--bad); } .chip.busy { color:var(--accent); } .chip.dev { color:var(--warn); }
+.card .acts { display:flex; gap:4px; flex-wrap:wrap; }
+.card .acts button { padding:2px 7px; font-size:12px; }
+.var { display:none; gap:4px; align-items:center; font-size:12px; flex-wrap:wrap; }
+.var input { width:62px; padding:2px 4px; }
+.card.open .var { display:flex; }
+ol { list-style:none; margin:0; padding:0; }
+ol li { display:flex; align-items:center; gap:8px; padding:5px 4px; border-bottom:1px solid var(--line); }
+ol li img, ol li .mini { width:30px; height:40px; object-fit:cover; border-radius:3px; background:var(--chip); flex:none; }
+ol li .t { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+ol li .st { flex:none; white-space:nowrap; font-size:12px; }
+.sliders label[hidden], .edmore label[hidden] { display:none; }
+ol li button { padding:1px 6px; font-size:12px; }
+ol li.drag { opacity:.4; }
+ol li .n { color:var(--muted); width:22px; text-align:right; flex:none; }
+ol li.cur { background:var(--chip); border-radius:6px; }
+ol li.cur .n { color:var(--accent); font-weight:700; }
+#gopl li .t { cursor:pointer; }
+.goed { border:2px solid var(--line); border-radius:8px; padding:10px; margin-bottom:10px; transition:background-color 1.5s ease, border-color 1.5s ease; }
+.goed.busy { background:rgba(225,70,70,.20); border-color:rgba(225,70,70,.7); transition:none; }
+.goed.done { background:rgba(60,185,95,.30); border-color:rgba(60,185,95,.9); transition:none; }
+.goed.unapplied { border-color:var(--warn); }
+.edstatus { font-size:16px; font-weight:700; margin:2px 0 8px; min-height:22px; }
+.goed.busy .edstatus { color:var(--bad); } .goed.done .edstatus { color:var(--ok); }
+.boostrect { position:absolute; border:2px dashed #ffd400; background:rgba(255,212,0,.12); pointer-events:none; }
+.boostrect span { position:absolute; left:2px; top:0; font:700 11px system-ui; color:#ffd400; text-shadow:0 0 3px #000; }
+#boostlist .row { font-size:12px; gap:6px; }
+#boostlist input[type=range] { width:110px; padding:0; }
+.cropbox.drawing { cursor:crosshair; outline:2px solid #ffd400; }
+ol li img.dmini { width:22px; height:30px; opacity:.9; }
+.edhead { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:8px; }
+.edbody { display:flex; gap:12px; flex-wrap:wrap; }
+.pics { display:flex; gap:6px; }
+.pics img { width:96px; aspect-ratio:3/4; object-fit:cover; border-radius:6px; background:var(--chip); }
+#edphoto { cursor:crosshair; }
+.sliders { flex:1; min-width:200px; display:flex; flex-direction:column; gap:6px; }
+.sliders label, .edmore label { display:grid; grid-template-columns:1fr auto; gap:2px 8px; font-size:13px; }
+.sliders input[type=range], .edmore input[type=range], .edmore label select { grid-column:1/-1; width:100%; padding:0; }
+.edmore { grid-column:1/-1; display:flex; flex-wrap:wrap; gap:6px 18px; align-items:flex-start; }
+.edmore > label, .edmore > details { flex:1 1 240px; }
+.edmore > .row, .edmore > .muted { flex-basis:100%; }
+.sliders output, .edmore output { color:var(--muted); font-variant-numeric:tabular-nums; }
+.small { font-size:12px; }
+.addmsg { margin-top:8px; padding:6px 10px; border-radius:6px; background:var(--chip); border-left:3px solid var(--accent); }
+.addmsg.busy { border-left-color:var(--warn); }
+.jobline + .jobline { margin-top:6px; }
+.pics2 { display:flex; gap:8px; flex-wrap:wrap; }
+.pics2 figure { margin:0; width:170px; }
+.pics2 figcaption { font-size:11px; color:var(--muted); margin-top:3px; line-height:1.3; }
+.depthimg { width:100%; display:block; border-radius:6px; background:var(--chip); min-height:60px; }
+.cropbox { position:relative; width:100%; flex:none; user-select:none; touch-action:none; }
+.cropbox img { width:100%; display:block; border-radius:6px; background:var(--chip); }
+.cropwin { position:absolute; border:2px solid #fff; box-shadow:0 0 0 9999px rgba(0,0,0,.45); cursor:move; border-radius:2px; }
+.cropbox { overflow:hidden; border-radius:6px; cursor:crosshair; }
+.picktoggle { display:flex; gap:4px; margin-top:4px; }
+.picktoggle button { padding:1px 8px; font-size:12px; }
+.picktoggle button.on { background:var(--accent); color:#fff; border-color:var(--accent); }
+.plan { margin:10px 0; padding:8px 10px; border-radius:8px; background:var(--chip); }
+.plan.bad { color:var(--bad); }
+.log { grid-column:1/-1; }
+/* dual pane: left = playlists and devices, right = sources and the editor; each pane has tabs */
+main { grid-template-columns:minmax(340px,0.8fr) minmax(0,1.5fr); align-items:start; }
+@media (max-width:1100px) { main { grid-template-columns:1fr; } }
+#addmsg { grid-column:1/-1; margin:0; }
+.pane { min-width:0; }
+.tabs { display:flex; gap:4px; flex-wrap:wrap; }
+.tabs button { border-radius:8px 8px 0 0; border-bottom:none; padding:6px 16px; font-weight:600; color:var(--muted); }
+.tabs button.on { background:var(--panel); color:var(--accent); position:relative; top:1px; }
+.pane > section { border-top-left-radius:0; }
+.tab { display:none; } .tab.on { display:block; }
+.lists { border:1px solid var(--line); border-radius:8px; padding:4px; }
+.lists li { cursor:pointer; padding:7px 8px; font-weight:600; border-radius:6px; }
+.lists li:last-child { border-bottom:none; }
+.lists li:hover { background:var(--chip); }
+.lists li.sel { background:var(--chip); box-shadow:inset 4px 0 var(--accent); }
+.lists li .rowplay { margin-left:auto; width:30px; height:26px; padding:0; border-radius:13px; color:var(--ok); font-size:13px; font-weight:700; flex:none; }
+.lists li .rowplay:hover { background:var(--ok); color:#fff; border-color:var(--ok); }
+.lbl { font-size:12px; color:var(--muted); font-weight:600; margin:10px 0 4px; }
+.plhead { font-size:15px; margin:14px 0 6px; padding-top:10px; border-top:1px solid var(--line); }
+.help summary { margin-top:0; }
+.steps { font-size:13px; display:flex; flex-direction:column; gap:3px; margin:6px 0; padding:8px 10px; background:var(--chip); border-radius:8px; }
+.longlist { max-height:calc(100vh - 360px); min-height:120px; overflow:auto; }
+.mode { margin-top:12px; padding:8px 10px; border:1px dashed var(--line); border-radius:8px; }
+.modeh { font-size:12px; color:var(--muted); margin-bottom:6px; font-weight:600; }
+.goed { margin:0; }
+/* thumbnail gallery (Add photos, Converted) */
+.gal { margin-top:10px; border:1px solid var(--line); border-radius:8px; }
+.galbar { display:flex; flex-wrap:wrap; gap:6px; align-items:center; padding:6px 8px; border-bottom:1px solid var(--line); }
+.galbar .galwhere { flex-basis:100%; font-size:13px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.galbar .gcount { margin-right:auto; }
+.galbar input[type=range] { width:90px; padding:0; vertical-align:middle; }
+/* panes can be hidden (the other gets the full width); a gallery can fill the window */
+.paneshow { display:none; }
+main.hide-left { grid-template-columns:34px minmax(0,1fr); } main.hide-left #left { display:none; }
+main.hide-right { grid-template-columns:minmax(0,1fr) 34px; } main.hide-right #right { display:none; }
+main.hide-left .paneshow[data-p="left"], main.hide-right .paneshow[data-p="right"] { display:flex; flex-direction:column; align-items:center; gap:10px; padding:10px 0; align-self:stretch; min-height:300px; font-weight:600; color:var(--accent); }
+.paneshow span { writing-mode:vertical-rl; font-size:13px; }
+.panehide { margin-left:auto; border-radius:6px !important; border-bottom:1px solid var(--line) !important; font-weight:normal !important; padding:3px 10px !important; align-self:center; }
+.gal.max { position:fixed; inset:8px; z-index:50; background:var(--panel); box-shadow:0 8px 40px rgba(0,0,0,.4); display:flex; flex-direction:column; margin:0; }
+.gal.max .gitems { max-height:none; flex:1; }
+body.galmax { overflow:hidden; }
+.gmax { font-weight:600; }
+.gt.cur { box-shadow:inset 0 0 0 2px var(--ok); }
+.gitems.dragging { cursor:grabbing; }
+.dropmark { position:absolute; width:6px; border-radius:3px; background:var(--accent); pointer-events:none; z-index:3; display:none; }
+.gitems { --gs:140px; display:grid; grid-template-columns:repeat(auto-fill, minmax(var(--gs), 1fr)); gap:6px; padding:8px; max-height:calc(100vh - 190px); min-height:360px; overflow:auto; position:relative; user-select:none; outline:none; align-content:start; }
+.gt { position:relative; border:2px solid transparent; border-radius:8px; padding:4px; }
+.gt:hover { background:var(--chip); }
+.gt.sel { border-color:var(--accent); background:rgba(80,130,240,.18); }
+.gt img { width:100%; aspect-ratio:3/4; object-fit:cover; border-radius:5px; background:var(--chip); display:block; pointer-events:none; }
+.gt .gn { font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; margin-top:3px; }
+.gt .gb { position:absolute; top:8px; right:8px; left:36px; display:flex; flex-direction:column; align-items:flex-end; gap:2px; pointer-events:none; z-index:1; }
+.gt .gb .chip { font-size:10px; padding:0 5px; background:rgba(0,0,0,.62); color:#fff; box-shadow:0 0 0 1px rgba(255,255,255,.25); white-space:nowrap; }
+.gt .gb .chip.ready { background:rgba(30,125,70,.9); } .gt .gb .chip.dev { background:rgba(165,105,20,.92); } .gt .gb .chip.error { background:rgba(185,50,40,.92); } .gt .gb .chip.busy { background:rgba(45,95,200,.9); }
+.gal.small .gt { padding:2px; } .gal.small .gt .gn { font-size:10px; margin-top:1px; }
+.gal.small .chk { width:16px; height:16px; top:4px; left:4px; font-size:9px; border-width:1px; }
+.gal.small .gt .gb { top:4px; right:4px; left:22px; gap:1px; } .gal.small .gt .gb .chip { font-size:8px; padding:0 3px; line-height:1.3; }
+.gal.small .dicon { font-size:24px; } .gal.small .gsize { opacity:.4; }
+.gal.busy .gitems { pointer-events:none; cursor:progress; }
+.gload { grid-column:1/-1; padding:48px 12px; text-align:center; font-size:16px; color:var(--muted); }
+.gview { margin:0; display:inline-flex; } .gview button { padding:3px 8px; }
+.chk { position:absolute; top:8px; left:8px; width:24px; height:24px; border-radius:50%; background:rgba(0,0,0,.35); color:transparent; border:2px solid #fff; display:grid; place-items:center; font-size:13px; font-weight:700; z-index:1; cursor:pointer; }
+.gt.sel .chk { background:var(--accent); color:#fff; }
+.gt.dir { cursor:pointer; } .dicon { aspect-ratio:3/4; display:grid; place-items:center; font-size:46px; background:var(--chip); border-radius:5px; }
+.band { position:absolute; border:1px solid var(--accent); background:rgba(80,130,240,.2); pointer-events:none; z-index:2; }
+.subtabs { margin-bottom:8px; } .subtabs button.on { background:var(--accent); border-color:var(--accent); color:#fff; }
+.edbody { display:grid; grid-template-columns:auto 1fr; align-items:start; }
+.edpics { flex:none; display:flex; flex-direction:column; gap:8px; }
+.edpics .pics2 { flex-wrap:nowrap; }
+.edpics .pics2 figure { width:clamp(150px, 15vw, 340px); }
+.sliders { max-width:440px; }
+#edcmp { font-size:14px; padding:6px 12px; }
+#edcmp.on { background:var(--warn); color:#000; border-color:var(--warn); font-weight:700; }
+@media (max-width:700px) { .edbody { grid-template-columns:1fr; } .edpics .pics2 figure { width:150px; } }
+.log pre { margin:0; max-height:220px; overflow:auto; font:12px/1.45 ui-monospace, Consolas, monospace; color:var(--muted); white-space:pre-wrap; }
+.muted { color:var(--muted); }
+details summary { cursor:pointer; color:var(--muted); margin-top:12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Holodeck <span class="muted small">for Looking Glass</span></h1>
+  <div class="dev" id="dev">Looking for the Portrait…</div>
+  <div class="job" id="job"><span class="muted">Idle</span></div>
+</header>
+<main>
+  <div id="addmsg" class="addmsg" hidden></div>
+  <button class="paneshow" data-p="left" title="show the left pane again (Playlists / Go / Portrait)">▶<span>Playlists · Go · Portrait</span></button>
+  <div class="pane" id="left">
+  <nav class="tabs"><button data-tab="tPl">Playlists</button><button data-tab="tGo">Go</button><button data-tab="tPo">Portrait</button><button class="panehide" data-p="left" title="hide this pane: the right pane gets the full width">◀ Hide</button></nav>
+  <section id="tPl" class="tab">
+    <h2>Playlists <small>kept on this PC</small></h2>
+    <details id="plhelp" class="help" open><summary>How to use</summary>
+      <div class="steps">
+        <div><b>1.</b> Click a playlist under "Your playlists" (or <b>+ New</b> to make one). Its photos are listed under "Photos in".</div>
+        <div><b>2.</b> Add photos from the right pane: <b>Add photos</b> (paste paths or Browse folder), or <b>Converted</b> → + Playlist.</div>
+        <div><b>3.</b> Reorder with ↑ ↓ or drag; ✕ takes a photo out of the playlist (the file stays).</div>
+        <div><b>4.</b> Play it: <b>▶ Play on Go</b> (tethered: the PC drives the Go), or <b>Send to Portrait</b> (copied onto the Portrait, plays on its own).</div>
+        <div class="muted">More in docs\usage.md.</div>
+      </div></details>
+    <div class="lbl">Your playlists: click one to open it</div>
+    <ol id="pllists" class="lists"></ol>
+    <div class="row" style="margin:6px 0 4px">
+      <button id="plnew" title="create a new, empty playlist (you name it), then add photos to it from the right pane">+ New</button>
+      <button id="pldup" title="make a copy of the open playlist, e.g. to try another order or a shorter selection">Duplicate</button>
+      <button id="plren" title="rename the open playlist">Rename…</button>
+      <button id="pldel" title="delete the open playlist (the photo files are not touched; the last playlist can't be deleted)">Delete</button>
+    </div>
+    <div class="plhead">Photos in: <b id="plname"></b> <small id="plcnt" class="muted"></small></div>
+    <div class="row small" style="margin-bottom:6px">
+      <span class="subtabs" id="plview"><button data-v="list" title="a compact list with ↑ ↓ ✕ per photo">☰ List</button><button data-v="grid" title="thumbnails: select several, drag to reorder, remove selected or all (tip: ⛶ Maximize, or hide the right pane)">▦ Thumbnails</button></span>
+      <button id="plshuf" title="put the open playlist in random order">Shuffle</button>
+      <button id="plsort" title="sort the open playlist by file name">Sort by name</button>
+    </div>
+    <ol id="plitems" class="longlist"></ol>
+    <div class="gal" id="plgal" hidden></div>
+    <div class="mode"><div class="modeh">TETHERED: the PC drives the display (device plugged in, used as a second screen)</div>
+      <div class="row">
+        <button class="primary" id="plplaygo" title="the Go plays this playlist: opens the full-screen window on the Go, starts the slideshow and switches to the Go tab (frames are made on this PC)">▶ Play on Go</button>
+        <button id="plpack" title="a playback-only copy of this playlist in the &quot;out&quot; folder (config.json): its finished Go frames + a small player, ~10 MB per photo. Plays on the Go tethered to any Windows PC: nothing to install, no Holodeck needed. A message here says when it is done.">📦 Pack for playback…</button>
+        <span title="later: the Portrait as a second display, like the Go"><button disabled>Play on Portrait (later)</button></span>
+      </div></div>
+    <div class="mode"><div class="modeh">STANDALONE: copied onto the device, plays without the PC</div>
+      <div class="row">
+        <button id="pltopo" title="converts the photos to Portrait videos on this PC, then puts this playlist in the Portrait tab as a draft; nothing is copied until you press Apply there">Send to Portrait…</button>
+        <span title="blocked for now: the Go's own Blocks sync puts its old playlist back"><button disabled>Send to Go (blocked)</button></span>
+      </div></div>
+  </section>
+  <section id="tPo" class="tab">
+    <h2>Portrait playlist <small id="plcount"></small></h2>
+    <div class="muted small" style="margin-bottom:6px">STANDALONE: the videos and playlist stored on the Portrait. Edit, then Apply copies what's missing (sync with the Portrait's display off).</div>
+    <div id="plan" class="plan muted">No changes.</div>
+    <div class="row" style="margin-bottom:10px">
+      <button class="primary" id="apply" disabled title="copy the missing videos onto the Portrait and write this playlist to it (backed up first)">Apply to Portrait</button>
+      <button id="revert" disabled title="undo your edits: back to the playlist that is on the Portrait">Revert</button>
+      <button id="rescan" title="read the Portrait again (after plugging it in or changing it elsewhere)">Rescan</button>
+    </div>
+    <ol id="pl"></ol>
+    <details id="parkedBox"><summary>Parked on the Portrait (not in the playlist): <span id="parkedN">0</span></summary><ol id="parked"></ol></details>
+  </section>
+  <section id="tGo" class="tab">
+    <h2>Go: now playing <small id="gocount"></small></h2>
+    <div class="muted small" style="margin-bottom:6px">TETHERED: the Go shows the active playlist from this PC. Click a photo to show and adjust it.</div>
+    <div id="gostat" class="plan muted">Looking for the Go…</div>
+    <div class="row" style="margin-bottom:10px">
+      <button class="primary" id="goopen" title="open / close the full-screen window on the Go's display">Show on Go</button>
+      <button id="goprev" title="previous (Left arrow on the Go window)">◀</button>
+      <button id="goplay" title="play / pause (Space on the Go window)">▶ Play</button>
+      <button id="gonext" title="next (Right arrow on the Go window)">▶|</button>
+      <span class="muted">every</span><input id="goint" type="number" min="2" step="1" style="width:60px"><span class="muted">s</span>
+      <label class="small" title="alive: each photo slowly swings left and right on the Go, as if you moved your head (no extra rendering; a photo can have its own setting in Adjust)">Sway <select id="gosway"><option value="off">Off</option><option value="subtle">Subtle</option><option value="gentle">Gentle</option><option value="strong">Strong</option></select></label>
+    </div>
+    <div class="row small" style="margin-bottom:10px">
+      <button id="goshuf" title="put the playing playlist in random order">Shuffle</button><button id="gosort" title="sort the playing playlist by file name">Sort by name</button>
+      <button id="goexpall" title="write photo | depth (_rgbd.jpg) and _depth.jpg for every photo in the slideshow, with each photo's depth settings">Export all as RGB-D…</button>
+      <span class="muted" id="gocache"></span>
+      <span class="muted">limit</span><input id="gocachemb" type="number" min="300" step="100" style="width:72px" title="MB of Go frames kept on this PC; the least recently shown are deleted first"><span class="muted">MB</span>
+      <span class="muted">· keys: ← → step, Space play/pause</span>
+    </div>
+    <ol id="gopl" class="longlist"></ol>
+    <details id="godev" class="help" style="margin-top:12px"><summary>On the Go: what is stored on the device (read-only)</summary>
+      <div class="muted small" style="margin:6px 0">STANDALONE content: what the Go plays on its own, without this PC. Reading takes a few seconds; nothing on the Go is changed.</div>
+      <div class="row"><button id="godevread" title="read the Go's own playlists over USB (read-only: only its small playlist files are copied to a temp folder, then deleted)">Read the Go</button><span class="muted small" id="godevmsg"></span></div>
+      <div id="godevout"></div>
+    </details>
+  </section>
+  </div>
+  <div class="pane" id="right">
+  <nav class="tabs"><button data-tab="tAdd">Add photos</button><button data-tab="tConv">Converted</button><button data-tab="tAdj">Adjust</button><button class="panehide" data-p="right" title="hide this pane: the left pane gets the full width">Hide ▶</button></nav>
+  <section id="tAdd" class="tab">
+    <h2>Add photos</h2>
+    <div class="muted" style="margin-bottom:6px">Paste photo or folder paths (in Explorer: Shift+right-click → Copy as path), one per line, then <b>Browse</b> to see them as thumbnails and pick the ones you want. RGB-D files work too.</div>
+    <textarea id="paths" placeholder="C:\Photos\Holiday"></textarea>
+    <div class="row" style="margin-top:6px">
+      <button class="primary" id="brgo" title="show the photos in these paths below as thumbnails (nothing is added yet), so you can pick some">Browse</button>
+      <button id="browse" title="pick a folder in a Windows dialog, then show its photos below">Pick folder…</button>
+      <button id="addgo" title="add EVERY photo in these paths to the open playlist, without browsing">Add all to playlist</button>
+    </div>
+    <div class="gal" id="brgal" hidden></div>
+  </section>
+  <section id="tConv" class="tab">
+    <div class="row subtabs" id="convsub">
+      <button data-sub="convgo" title="photos known for the Go: in any playlist, with or without a ready frame">For the Go <small id="cvcount"></small></button>
+      <button data-sub="convpo" title="Portrait videos made on this PC">For the Portrait <small id="libcount"></small></button>
+    </div>
+    <div id="convgo" class="sub">
+      <div class="muted small">Every photo added to a playlist. <b>Go ✓</b> = its Go frame is ready on this PC (made for the playing playlist; the oldest are deleted past the cache limit in the Go tab). <b>D</b> = depth ready. Select some and add them to the open playlist.</div>
+      <div class="gal" id="cvgal"></div>
+    </div>
+    <div id="convpo" class="sub">
+      <div class="muted small">Portrait videos made on this PC by "Send to Portrait" (copied onto the Portrait only when you Apply in its tab).</div>
+      <div class="grid" id="lib"></div>
+    </div>
+  </section>
+  <section id="tAdj" class="tab">
+    <div id="adjnone" class="muted">Nothing to adjust: play a playlist on the Go (Playlists tab), then click a photo in the Go tab. The photo on the Go is adjusted here.</div>
+    <div id="goed" class="goed" hidden>
+      <div class="edhead"><b>Adjust this photo</b> <span id="edname" class="muted"></span></div>
+      <div class="edstatus" id="edstat"></div>
+      <div class="row" style="margin-bottom:8px">
+        <label class="small"><input type="checkbox" id="autoupd" checked> Update the Go automatically</label>
+        <button class="primary" id="edapply" hidden>Apply to Go</button>
+        <label class="small" title="how long this photo stays on the Go while the slideshow plays; empty = the slideshow's time (Go tab)">Show for <input id="edDur" type="number" min="2" step="1" style="width:64px"> s</label>
+        <label class="small" title="alive: this photo slowly swings left and right on the Go; 'Slideshow's' follows the Sway choice in the Go tab">Sway <select id="edSway"><option value="">Slideshow's</option><option value="off">Off</option><option value="subtle">Subtle</option><option value="gentle">Gentle</option><option value="strong">Strong</option></select></label>
+        <button id="edvcopy" title="adds this photo again right after it in the playlist, with its own crop, depth, time and sway (starts as a copy of these settings). The file is not copied. Remove a copy like any playlist photo.">⧉ Virtual copy</button>
+      </div>
+      <div class="edbody">
+        <div class="edpics">
+        <div class="pics2">
+          <figure><div class="cropbox" id="cropbox" title="drag the frame to choose what the Go shows; click (without dragging) on the subject to keep it still">
+            <img id="edphoto" alt="" draggable="false"><div class="cropwin" id="cropwin"></div>
+          </div><figcaption id="photocap">Photo: drag frame to crop · click = focus</figcaption></figure>
+          <figure><img id="eddepth" alt="" class="depthimg"><figcaption>Depth: white = near · <span style="color:#e44">red = cut off</span></figcaption></figure>
+        </div>
+        <div class="row"><button id="edcmp" title="click: the Go shows this photo with default settings; click again: back to your edit">Compare with default on the Go</button></div>
+        </div>
+        <div class="sliders">
+          <label>Depth <output id="vDepth"></output><input id="sDepth" type="range" min="0" max="0.3" step="0.01"></label>
+          <label>Edge softening <output id="vSoft"></output><input id="sSoft" type="range" min="0" max="0.08" step="0.005"></label>
+          <label title="the depth that stays still on the Go while the rest moves with your viewing angle (0 far .. 1 near). Click the photo to set it">Still point (focus) <output id="vFocus"></output><input id="sFocus" type="range" min="0" max="1" step="0.02"></label>
+          <label title="refocus: blurs everything by how far it is in depth from 'Sharp at'. 0 = off">Background blur (refocus) <output id="vBokeh"></output><input id="sBokeh" type="range" min="0" max="1" step="0.05"></label>
+          <label title="the depth kept sharp by Background blur (0 far .. 1 near)">Sharp at <output id="vSharpAt"></output><input id="sSharpAt" type="range" min="0" max="1" step="0.02"></label>
+          <div class="row small">
+            <label title="on: Sharp at follows the still point (ticking it snaps Sharp at to the still point). Off: set them separately"><span><input type="checkbox" id="edLink" checked> 🔗 Sharp at = still point</span></label>
+            <span id="edClickBox" hidden title="what a click on the photo sets">Click on photo sets <select id="edClick"><option value="sharp">Sharp at</option><option value="still">Still point</option><option value="both">Both</option></select></span>
+          </div>
+          <label id="edSharpLbl" hidden title="Samsung Portrait photo: the Go shows the phone's own background blur (as in the thumbnail). Tick to use the sharp copy the phone also keeps, e.g. to refocus it yourself with the slider above"><span><input type="checkbox" id="edSharp"> Sharp photo (no phone blur)</span></label>
+          <div class="boostbox-ui">
+            <div class="row"><button id="edboost" title="then drag a box around the subject (e.g. people that look flat); the depth model runs again on just that area">＋ Boost depth in a region</button></div>
+            <div id="boostlist"></div>
+          </div>
+        </div>
+        <div class="edmore">
+          <details class="small"><summary>Advanced (experimental)</summary>
+          <label title="depth brighter than this (e.g. a white rock right in front) is clipped to it, and the rest of the depth stretched to fill the range. 255 = no cut">Foreground cut-off (max white) <output id="vCut"></output><input id="sCut" type="range" min="60" max="255" step="1"></label>
+          <label title="lifts subjects that stand out from their surroundings (e.g. people on a field) off the background">Subject pop <output id="vPop"></output><input id="sPop" type="range" min="0" max="3" step="0.1"></label>
+          </details>
+          <label title="for depth maps made by tools that store near = dark (the hologram looks inside out: the background pops forward). Samsung Portrait photos are already handled."><span><input type="checkbox" id="edInv"> Invert depth</span></label>
+          <label title="Crop: fill the Go's tall screen by cutting off the sides. Stretch: show the whole photo (or the zoomed frame) squeezed into the screen's shape">Fit to the Go
+            <select id="edFit"><option value="crop">Crop to fill</option><option value="stretch">Stretch to fit (whole photo)</option></select></label>
+          <label>Crop zoom <output id="vZoom"></output><input id="sZoom" type="range" min="1" max="4" step="0.05"></label>
+          <div class="muted small">Drag the frame to crop; click the subject to make it the still point. The Go updates a few seconds after you let go.</div>
+          <div class="row"><button id="edcrop">Reset crop</button><button id="edreset">Reset all to Go defaults</button></div>
+          <div class="row small" id="edsrc"></div>
+          <div class="row small"><button id="edexp">Export this as RGB-D…</button><button id="edrmfolder" title="remove every photo from this photo's folder from the playing playlist (files are not touched)">Remove its folder from the playlist</button></div>
+        </div>
+      </div>
+    </div>
+  </section>
+  </div>
+  <button class="paneshow" data-p="right" title="show the right pane again (Add photos / Converted / Adjust)">◀<span>Add photos · Converted · Adjust</span></button>
+  <section class="log">
+    <h2>Activity</h2>
+    <pre id="log"></pre>
+  </section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let S = null, draft = null, base = null, dirty = false, planTimer = null;
+const MB = b => (b / 1e6).toFixed(1) + ' MB';
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const SUFFIX = '__lkgrec.mp4';
+const post = (u, b) => fetch(u, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(b||{})}).then(r => r.json());
+
+$('godevread').onclick = async () => {
+  const b = $('godevread'); b.disabled = true; $('godevmsg').textContent = ' reading the Go…'; $('godevout').innerHTML = '';
+  try {
+    const r = await fetch('/api/goondevice').then(x => x.json());
+    if (!r.found) { $('godevmsg').textContent = ' ' + (r.error || 'the Go was not found'); return; }
+    $('godevmsg').textContent = ` read at ${r.readAt}`;
+    const rows = r.lists.map(l => `<li><span class="t">☰ ${esc(l.title || 'untitled')} <span class="muted small">(folder ${esc(l.folder)})</span></span>` +
+      `<span class="muted">${l.items} in playlist · ${l.media} file${l.media === 1 ? '' : 's'}</span>` +
+      (l.playing ? '<span class="chip ready" title="currentlyPlaying.json points here: the Go plays this list on its own">▶ plays on the Go</span>' : '') + '</li>').join('');
+    $('godevout').innerHTML = `<div class="lbl">Playlists stored on the Go</div><ol class="lists">${rows || '<li class="muted">none</li>'}</ol>` +
+      (r.demo.length || r.topMedia ? `<div class="muted small" style="margin-top:6px">Also on the Go: the demo playlist (${r.demo.length} item${r.demo.length === 1 ? '' : 's'}) and ${r.topMedia} file${r.topMedia === 1 ? '' : 's'} at the top level` +
+        (r.demo.length ? `: <span title="${esc(r.demo.join('\n'))}">${esc(r.demo.slice(0, 4).map(s => s.split('/').pop().replace(/_qs\w+\.\w+$/, '')).join(', '))}${r.demo.length > 4 ? '…' : ''}</span>` : '') + '</div>' : '') +
+      '<div class="muted small" style="margin-top:6px">Changing these (Send to Go) is blocked: the Go puts its Blocks playlist back.</div>';
+  } catch (e) { $('godevmsg').textContent = ' reading failed: ' + e; }
+  finally { b.disabled = false; }
+};
+
+function byMp4() { const m = {}; for (const it of (S ? S.items : [])) m[it.mp4] = it; return m; }
+
+async function poll() {
+  try {
+    S = await (await fetch('/api/state')).json();
+    const dp = S.device ? S.device.playlist : null;
+    if (!dirty || !draft) { draft = dp ? dp.slice() : null; base = dp ? dp.slice() : null; }
+    else if (dp && base && JSON.stringify(dp) !== JSON.stringify(base) && !S.job) { base = dp.slice(); }
+    render();
+  } catch (e) { $('job').innerHTML = '<span style="color:var(--bad)">Lost contact with the app</span>'; }
+  setTimeout(poll, 1000);
+}
+
+function render() {
+  const d = S.device;
+  $('dev').innerHTML = d ? `Portrait <b>${esc(d.serial)}</b> at ${esc(d.root)} · ${MB(d.free)} free of ${MB(d.total)}`
+    : (S.calibs.length ? `No Portrait connected (calibration known: ${esc(S.calibs.join(', '))})` : 'No Portrait connected');
+  const j = S.job;
+  if (j) {
+    const pct = j.total ? Math.round(100 * j.done / j.total) : null;
+    const el = Math.round(Date.now() / 1000 - j.t);
+    $('job').innerHTML = `<b>${esc(j.name ? j.name + ': ' : '')}${esc(j.step)}</b> <span class="muted">${pct !== null ? pct + '% · ' + MB(j.done) + ' of ' + MB(j.total) : el + 's'}${S.queued ? ' · ' + S.queued + ' waiting' : ''}</span>` +
+      `<div class="bar"><i style="width:${pct !== null ? pct : (j.kind === 'convert' ? {depth:20, render:55, encode:85}[j.step] || 5 : 50)}%"></i></div>`;
+  } else $('job').innerHTML = S.queued ? `<span class="muted">Portrait: ${S.queued} waiting</span>` : '';
+  const g = S.go, total = g.playlist.length, ready = g.playlist.filter(p => p.status === 'ready').length;
+  if (g.busy || g.queued) {
+    const pct = total ? Math.round(100 * ready / total) : 0;
+    $('job').innerHTML += `<div class="jobline"><b>Go: preparing ${esc(g.busyName || '')}</b> <span class="muted">${ready} of ${total} ready · ${g.queued} waiting</span><div class="bar"><i style="width:${pct}%"></i></div></div>`;
+  }
+  if (g.export) $('job').innerHTML += `<div class="jobline"><b>Exporting RGB-D: ${esc(g.export.name)}</b> <span class="muted">${g.export.done} of ${g.export.total}</span><div class="bar"><i style="width:${Math.round(100 * g.export.done / g.export.total)}%"></i></div></div>`;
+  if (!$('job').innerHTML) $('job').innerHTML = '<span class="muted">Idle</span>';
+  renderLib(); renderPlaylist(); renderGo(); renderPlaylists();
+  const log = $('log'), atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 4;
+  log.textContent = S.log.join('\n'); if (atEnd) log.scrollTop = log.scrollHeight;
+}
+
+function renderLib() {
+  const d = S.device, inPl = new Set(draft || []), onDev = d ? d.files : {};
+  $('libcount').textContent = S.items.length ? S.items.length + ' photos' : '';
+  const html = S.items.map(it => {
+    const busy = !['ready', 'error'].includes(it.status);
+    const st = it.status === 'ready' ? `<span class="chip ready">ready · ${MB(it.size)}${it.seconds ? ' · ' + it.seconds + 's' : ''}</span>`
+      : it.status === 'error' ? `<span class="chip error" title="${esc(it.error)}">error</span>` : `<span class="chip busy">${esc(it.status)}</span>`;
+    const dev = (it.mp4 in onDev ? '<span class="chip dev">on Portrait</span>' : '') + (inPl.has(it.mp4) ? '<span class="chip dev">in playlist</span>' : '');
+    return `<div class="card" data-id="${it.id}">
+      <img loading="lazy" src="/api/thumb?id=${it.id}" alt="">
+      <div class="body"><div class="name" title="${esc(it.source)}">${esc(it.name)}</div>
+      <div class="chips">${st}${dev}<span class="chip">d ${it.settings.depthiness} · f ${it.settings.focus}</span></div>
+      <div class="acts">
+        <button data-a="addpl" ${inPl.has(it.mp4) || !draft ? 'disabled' : ''} title="add to the Portrait's playlist draft (Portrait tab)">+ Portrait</button>
+        <button data-a="addgo" ${selDigests().has(it.digest) ? 'disabled' : ''} title="add to the playlist selected on the left">+ Playlist</button>
+        <button data-a="var">Depth…</button>
+        ${it.status === 'error' ? '<button data-a="retry">Retry</button>' : ''}
+        <button data-a="rm" ${busy ? 'disabled' : ''}>Remove</button></div>
+      <div class="var">depth <input data-f="depthiness" type="number" step="0.005" value="${it.settings.depthiness}">
+        focus <input data-f="focus" type="number" step="0.05" value="${it.settings.focus}"><button data-a="mkvar">Make version</button></div>
+      </div></div>`;
+  }).join('');
+  const lib = $('lib'), open = [...lib.querySelectorAll('.card.open')].map(c => c.dataset.id);
+  if (lib.dataset.html !== html) {
+    if (lib.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') return;
+    lib.innerHTML = html; lib.dataset.html = html;
+    for (const id of open) { const c = lib.querySelector(`[data-id="${id}"]`); if (c) c.classList.add('open'); }
+  }
+}
+
+function itemLabel(mp4) {
+  const it = byMp4()[mp4];
+  const name = mp4.endsWith(SUFFIX) ? mp4.slice(0, -SUFFIX.length) : mp4;
+  return { it, name };
+}
+
+function renderPlaylist() {
+  const d = S.device;
+  if (!draft) { $('pl').innerHTML = '<li class="muted">Connect the Portrait to see its playlist.</li>'; $('apply').disabled = true; return; }
+  dirty = JSON.stringify(draft) !== JSON.stringify(base);
+  $('plcount').textContent = draft.length + ' items' + (dirty ? ' · edited' : '');
+  const plHtml = draft.map((mp4, i) => {
+    const { it, name } = itemLabel(mp4);
+    const where = d && mp4 in d.files ? '' : (it ? (it.status === 'ready' ? ' <span class="chip dev">will copy</span>' : ' <span class="chip busy">converting</span>') : ' <span class="chip error">missing</span>');
+    return `<li draggable="true" data-i="${i}"><span class="n">${i + 1}</span>${it ? `<img src="/api/thumb?id=${it.id}" alt="">` : '<span class="mini"></span>'}
+      <span class="t" title="${esc(name)}">${esc(name)}${where}</span>
+      <button data-a="up" title="move up (earlier in the order; you can also drag the row)" ${i ? '' : 'disabled'}>↑</button><button data-a="down" title="move down (later in the order; you can also drag the row)" ${i < draft.length - 1 ? '' : 'disabled'}>↓</button><button data-a="out" title="Remove from the playlist (the video stays on the Portrait)">✕</button></li>`;
+  }).join('');
+  if ($('pl').dataset.html !== plHtml) { $('pl').innerHTML = plHtml; $('pl').dataset.html = plHtml; }
+  const parked = d ? Object.keys(d.files).filter(f => !draft.includes(f)).sort() : [];
+  $('parkedN').textContent = parked.length + (parked.length ? ' (' + MB(parked.reduce((s, f) => s + d.files[f], 0)) + ')' : '');
+  const pHtml = parked.map(f => `<li data-f="${esc(f)}"><span class="t">${esc(itemLabel(f).name)}</span><span class="muted">${MB(d.files[f])}</span>
+      <button data-a="in">+ Playlist</button><button data-a="del" title="Delete this video from the Portrait">Delete</button></li>`).join('');
+  if ($('parked').dataset.html !== pHtml) { $('parked').innerHTML = pHtml; $('parked').dataset.html = pHtml; }
+  $('revert').disabled = !dirty;
+  schedulePlan();
+}
+
+let lastPlanKey = '';
+function schedulePlan() {
+  const key = JSON.stringify(draft) + '|' + JSON.stringify(S.device && S.device.files) + '|' + S.items.map(i => i.status).join();
+  if (key === lastPlanKey) return; lastPlanKey = key;
+  clearTimeout(planTimer);
+  planTimer = setTimeout(async () => {
+    const p = await post('/api/plan', { playlist: draft });
+    const el = $('plan'); el.classList.remove('bad');
+    if (p.error) { el.textContent = p.error; $('apply').disabled = true; return; }
+    const parts = [];
+    if (p.copy.length) parts.push(`copy ${p.copy.length} video${p.copy.length > 1 ? 's' : ''} (${MB(p.copyBytes)})`);
+    if (p.changed) parts.push('rewrite the playlist');
+    let msg = parts.length ? 'Apply will ' + parts.join(' and ') + '.' : 'No changes.';
+    if (p.waiting.length) msg += ` Waiting for ${p.waiting.length} conversion(s).`;
+    if (p.missing.length) { msg += ` ${p.missing.length} item(s) are neither on the Portrait nor in the library.`; el.classList.add('bad'); }
+    if (!p.fits) { msg += ` Not enough space (${MB(p.free)} free): delete parked videos first.`; el.classList.add('bad'); }
+    el.textContent = msg;
+    $('apply').disabled = !parts.length || p.waiting.length || p.missing.length || !p.fits || !!(S.job && S.job.kind === 'sync');
+  }, 250);
+}
+
+function addMsg(text, busy) {
+  const m = $('addmsg'); m.hidden = false; m.textContent = text; m.classList.toggle('busy', !!busy);
+  clearTimeout(addMsg.t); if (!busy) addMsg.t = setTimeout(() => { m.hidden = true; }, 15000);
+}
+async function doAdd(url, body, btn) {
+  const paths = $('paths').value.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+  if (!paths.length) { addMsg('Paste a photo or folder path first (or use Browse folder…).'); return; }
+  btn.disabled = true; addMsg('Adding… (reading ' + paths.length + ' path(s))', true);
+  try {
+    const r = await post(url, Object.assign({ paths }, body));
+    addMsg(r.msg || r.error || 'Done.');
+  } catch (e) { addMsg('Failed: ' + e); }
+  finally { btn.disabled = false; }
+}
+$('lib').onclick = async e => {
+  const b = e.target.closest('button'); if (!b) return;
+  const card = b.closest('.card'), id = card.dataset.id, it = S.items.find(i => i.id === id);
+  if (b.dataset.a === 'addpl') { draft.push(it.mp4); render(); }
+  if (b.dataset.a === 'addgo') post('/api/go/add', { ids: [id], pid: selPl }).then(r => addMsg(r.msg || 'Added'));
+  if (b.dataset.a === 'var') card.classList.toggle('open');
+  if (b.dataset.a === 'mkvar') {
+    const v = f => +card.querySelector(`[data-f="${f}"]`).value;
+    await post('/api/variant', { id, depthiness: v('depthiness'), focus: v('focus') }); card.classList.remove('open');
+  }
+  if (b.dataset.a === 'retry') post('/api/retry', { id });
+  if (b.dataset.a === 'rm' && confirm(`Remove "${it.name}" from the library? Its cached video is deleted; the Portrait is not changed.`)) post('/api/remove', { id });
+};
+$('pl').onclick = e => {
+  const b = e.target.closest('button'); if (!b) return;
+  const i = +b.closest('li').dataset.i;
+  if (b.dataset.a === 'up') [draft[i - 1], draft[i]] = [draft[i], draft[i - 1]];
+  if (b.dataset.a === 'down') [draft[i + 1], draft[i]] = [draft[i], draft[i + 1]];
+  if (b.dataset.a === 'out') draft.splice(i, 1);
+  render();
+};
+let dragFrom = null;
+$('pl').addEventListener('dragstart', e => { const li = e.target.closest('li'); dragFrom = +li.dataset.i; li.classList.add('drag'); });
+$('pl').addEventListener('dragend', e => { const li = e.target.closest('li'); if (li) li.classList.remove('drag'); });
+$('pl').addEventListener('dragover', e => e.preventDefault());
+$('pl').addEventListener('drop', e => {
+  e.preventDefault(); const li = e.target.closest('li'); if (!li || dragFrom === null) return;
+  const to = +li.dataset.i, [m] = draft.splice(dragFrom, 1); draft.splice(to, 0, m); dragFrom = null; render();
+});
+$('parked').onclick = e => {
+  const b = e.target.closest('button'); if (!b) return;
+  const f = b.closest('li').dataset.f;
+  if (b.dataset.a === 'in') { draft.push(f); render(); }
+  if (b.dataset.a === 'del' && confirm(`Delete "${itemLabel(f).name}" from the Portrait? It is not in the playlist. If it isn't in your library, it can't be copied back without reconverting.`)) post('/api/delete', { mp4: f });
+};
+// ---- tabs: each pane remembers its tab ----
+const lsGet = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
+const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
+function showTab(pane, id) {
+  for (const s of document.querySelectorAll(`#${pane} > .tab`)) s.classList.toggle('on', s.id === id);
+  for (const b of document.querySelectorAll(`#${pane} > .tabs button`)) b.classList.toggle('on', b.dataset.tab === id);
+  lsSet('tab_' + pane, id);
+  if (id === 'tAdj' && S) renderEditor();      // the crop frame needs the photo's on-screen size
+}
+for (const n of document.querySelectorAll('.tabs')) n.onclick = e => { const b = e.target.closest('button'); if (b && b.dataset.tab) showTab(n.parentElement.id, b.dataset.tab); };
+showTab('left', lsGet('tab_left') || 'tPl');
+showTab('right', lsGet('tab_right') || 'tAdd');
+
+// ---- playlists (kept on this PC; the active one plays on the Go) ----
+if (lsGet('plhelp') === '0') $('plhelp').open = false;
+$('plhelp').ontoggle = () => lsSet('plhelp', $('plhelp').open ? '1' : '0');
+let selPl = lsGet('selPl');
+function selList() { return S && S.go ? S.go.lists.find(p => p.id === selPl) : undefined; }
+function selDigests() { const p = S && S.go && selList(); return new Set(p ? p.items : []); }
+function renderPlaylists() {
+  const g = S.go;
+  if (!selList()) selPl = g.active || (g.lists[0] && g.lists[0].id);
+  const lHtml = g.lists.map(p => `<li data-id="${p.id}" class="${p.id === selPl ? 'sel' : ''}" title="${p.id === selPl ? 'open: its photos are listed below' : 'click to open this playlist'}"><span class="t">☰ ${esc(p.name)}</span><span class="muted">${p.items.length} photos</span>${p.id === g.active ? '<span class="chip ready" title="the Go shows this playlist when tethered">▶ playing on Go</span>' : ''}<button class="rowplay" data-play="${p.id}" title="▶ Play &quot;${esc(p.name)}&quot; on the Go: makes it the Go's playlist, opens the Go window and starts the slideshow">▶</button></li>`).join('');
+  if ($('pllists').dataset.html !== lHtml) { $('pllists').innerHTML = lHtml; $('pllists').dataset.html = lHtml; }
+  const p = selList(); if (!p) return;
+  const isAct = p.id === g.active;
+  $('plname').textContent = p.name;
+  $('plcnt').textContent = p.items.length + ' photos' + (isAct ? ' · playing on the Go' : '');
+  $('addgo').textContent = `Add to playlist "${p.name}"`;
+  const pk = g.pack, pd = g.packDone;
+  if (pd && pd.at !== packSeen) {                // a pack finished: say so (not for one done before this page opened)
+    if (packSeen !== undefined) {
+      addMsg(pd.msg);
+      if (pd.path) {
+        const b = document.createElement('button'); b.textContent = '📂 Open folder'; b.style.marginLeft = '10px';
+        b.title = 'open the pack folder in Explorer'; b.onclick = () => post('/api/openfolder', { path: pd.path });
+        $('addmsg').appendChild(b);
+      }
+      clearTimeout(addMsg.t); addMsg.t = setTimeout(() => { $('addmsg').hidden = true; }, 60000);
+    }
+    packSeen = pd.at;
+  } else if (!pd && packSeen === undefined) packSeen = null;
+  $('plpack').disabled = !!pk;
+  $('plpack').textContent = pk ? `📦 Packing "${pk.name}": ${pk.step} ${pk.done}/${pk.total}…` : '📦 Pack for playback…';
+  const playing = isAct && g.open && g.playing;
+  $('plplaygo').disabled = playing; $('plplaygo').textContent = playing ? '▶ Playing on the Go' : '▶ Play on Go';
+  $('pldel').disabled = g.lists.length < 2;
+  const cur = isAct && g.index !== null ? g.playlist[g.index] : null;
+  const iHtml = p.items.length ? p.items.map((d, i) => `<li draggable="true" data-i="${i}" class="${cur && cur.digest === d ? 'cur' : ''}"><span class="n">${i + 1}</span><img loading="lazy" src="/api/thumb?d=${d}" alt="">
+      <span class="t" title="${isAct ? 'click to show it on the Go and adjust it' : 'play this playlist on the Go to show or adjust it'}">${esc(g.names[d] || d)}</span>
+      <button data-a="up" title="move up (earlier in the order; you can also drag the row)" ${i ? '' : 'disabled'}>↑</button><button data-a="down" title="move down (later in the order; you can also drag the row)" ${i < p.items.length - 1 ? '' : 'disabled'}>↓</button><button data-a="out" title="remove from this playlist (the photo file is not touched)">✕</button></li>`).join('')
+    : '<li class="muted">Empty: add photos in the right pane (Add photos, or + Playlist under Converted).</li>';
+  if ($('plitems').dataset.html !== iHtml) { $('plitems').innerHTML = iHtml; $('plitems').dataset.html = iHtml; }
+  brG.refreshSel(); cvG.refreshSel();     // "Add N selected to <open playlist>"
+  renderPlGallery();
+}
+const setItems = l => post('/api/go/playlist', { playlist: l, pid: selPl });
+$('pllists').onclick = e => {
+  const pb = e.target.closest('[data-play]'); if (pb) { playOnGo(pb.dataset.play); return; }
+  const li = e.target.closest('li'); if (!li) return; selPl = li.dataset.id; lsSet('selPl', selPl); renderPlaylists(); renderLib(); };
+$('plnew').onclick = async () => {
+  const name = prompt('Name of the new playlist:', 'New playlist'); if (name === null) return;
+  const r = await post('/api/pl/new', { name }); selPl = r.id; lsSet('selPl', selPl); addMsg(`Playlist "${name}" created: add photos in the right pane`);
+};
+$('pldup').onclick = async () => { const r = await post('/api/pl/new', { copy: selPl }); selPl = r.id; lsSet('selPl', selPl); addMsg('Playlist duplicated'); };
+$('plren').onclick = () => { const p = selList(); const name = prompt('New name:', p.name); if (name) post('/api/pl/rename', { id: p.id, name }); };
+$('pldel').onclick = async () => {
+  const p = selList(); if (!confirm(`Delete the playlist "${p.name}" (${p.items.length} photos)? The photo files are not touched.`)) return;
+  const r = await post('/api/pl/delete', { id: p.id }); addMsg(r.error || `Deleted "${p.name}"`);
+};
+$('plshuf').onclick = () => post('/api/go/order', { mode: 'shuffle', pid: selPl }).then(() => addMsg('Playlist shuffled'));
+$('plsort').onclick = () => post('/api/go/order', { mode: 'name', pid: selPl }).then(() => addMsg('Playlist sorted by name'));
+$('plplaygo').onclick = () => playOnGo(selPl);
+let packSeen;                                    // packDone.at already announced (undefined = page just opened)
+$('plpack').onclick = async () => {
+  const p = selList();
+  if (packSeen === undefined) packSeen = S.go.packDone ? S.go.packDone.at : null;
+  addMsg(`Packing "${p.name}"…`, true);
+  const r = await post('/api/go/pack', { pid: p.id }); addMsg(r.msg || r.error);
+};
+async function playOnGo(id) {    // make it the Go's playlist, open the Go window, start the slideshow, show the Go tab
+  const name = S.go.lists.find(l => l.id === id).name;
+  if (id !== S.go.active) await post('/api/pl/activate', { id });
+  if (!S.go.device) { addMsg(`"${name}" is now the Go's playlist, but the Go isn't connected (switch it on, plug it in): frames are prepared meanwhile.`); showTab('left', 'tGo'); return; }
+  if (!S.go.open) { const r = await post('/api/go/open', { open: true }); if (r.error) { addMsg(r.error); return; } }
+  await post('/api/go/play', { playing: true });
+  showTab('left', 'tGo');
+  addMsg(`Playing "${name}" on the Go (every ${S.go.interval} s; pause in the Go tab or with Space on the Go window)`);
+}
+$('pltopo').onclick = async () => {
+  const p = selList();
+  if (!confirm(`Convert the ${p.items.length} photos of "${p.name}" to Portrait videos (on this PC), and put them in the Portrait tab as its new playlist draft?\n\nNothing is copied onto the Portrait until you press Apply there. Videos already on the Portrait that aren't in this playlist stay on it, parked (not deleted).`)) return;
+  const r = await post('/api/pl/toportrait', { id: p.id });
+  if (r.error) { addMsg(r.error); return; }
+  if (draft) { draft = r.mp4s.slice(); render(); showTab('left', 'tPo'); addMsg(`"${p.name}" is now the Portrait's playlist draft (${r.mp4s.length} videos, converting the missing ones). Check it, then press Apply.`); }
+  else addMsg(`Converting ${r.mp4s.length} photos for the Portrait. Connect the Portrait, then press Send to Portrait again to make it the playlist.`);
+};
+$('plitems').onclick = e => {
+  const li = e.target.closest('li'); if (!li || li.dataset.i === undefined) return;
+  const i = +li.dataset.i, b = e.target.closest('button'), l = selList().items.slice();
+  if (!b) { if (selPl === S.go.active) { post('/api/go/nav', { to: i }); showTab('right', 'tAdj'); } return; }
+  if (b.dataset.a === 'up') [l[i - 1], l[i]] = [l[i], l[i - 1]];
+  if (b.dataset.a === 'down') [l[i + 1], l[i]] = [l[i], l[i + 1]];
+  if (b.dataset.a === 'out') l.splice(i, 1);
+  setItems(l);
+};
+let plDrag = null;
+$('plitems').addEventListener('dragstart', e => { const li = e.target.closest('li'); plDrag = +li.dataset.i; li.classList.add('drag'); });
+$('plitems').addEventListener('dragend', e => { const li = e.target.closest('li'); if (li) li.classList.remove('drag'); });
+$('plitems').addEventListener('dragover', e => e.preventDefault());
+$('plitems').addEventListener('drop', e => {
+  e.preventDefault(); const li = e.target.closest('li'); if (!li || plDrag === null) return;
+  const l = selList().items.slice(), [m] = l.splice(plDrag, 1); l.splice(+li.dataset.i, 0, m); plDrag = null; setItems(l);
+});
+
+// ---- Go: the active playlist, tethered ----
+function renderGo() {
+  const g = S.go, pl = g.playlist;
+  const ready = pl.filter(p => p.status === 'ready').length;
+  const act = g.lists.find(p => p.id === g.active); $('gocount').textContent = (act ? `"${act.name}" · ` : '') + (pl.length ? `${pl.length} photos · ${ready} ready` : '');
+  $('gostat').innerHTML = g.device
+    ? `Go <b>${esc(g.device.serial)}</b> connected · display ${g.device.rect[2]}×${g.device.rect[3]}` +
+      (g.busy ? ' · rendering…' : '') + (g.queued ? ` · ${g.queued} waiting` : '') + (g.open ? ' · <b>showing</b>' : '')
+    : `No Go connected (switch it on and plug it in)` + (g.serial ? ` · frames are made for ${esc(g.serial)} meanwhile` : '');
+  $('goopen').textContent = g.open ? 'Close on Go' : 'Show on Go';
+  $('goopen').disabled = !g.device && !g.open;
+  $('goplay').textContent = g.playing ? '❚❚ Pause' : '▶ Play';
+  for (const id of ['goprev', 'gonext', 'goplay']) $(id).disabled = !pl.length;
+  if (document.activeElement !== $('goint')) $('goint').value = g.interval;
+  if (document.activeElement !== $('gocachemb')) $('gocachemb').value = g.cacheMB;
+  if (document.activeElement !== $('gosway')) $('gosway').value = g.sway || 'off';
+  $('gocache').textContent = `· frames cache ${(g.cacheUsedMB / 1000).toFixed(1)} GB`;
+  const html = pl.length ? pl.map((p, i) => {
+    const STAT = { queued: ['⏳', 'Waiting: its Go picture will be made soon (in the background, a few seconds each)'],
+                   rendering: ['⚙', 'Making its Go picture right now'] };
+    const sv = STAT[p.status] || [p.status, ''];
+    const st = (p.from === 'quilt' ? ' <span class="chip" title="made from a Looking Glass quilt">quilt</span>' : '') + (p.status === 'ready' ? '' : p.status === 'error' ? ` <span class="chip error" title="Error: ${esc(p.error || '')}">⚠</span>` : ` <span class="chip busy" title="${sv[1]}">${sv[0]}</span>`);
+    return `<li draggable="true" data-i="${i}" class="${i === g.index ? 'cur' : ''}"><span class="n">${i + 1}</span><img loading="lazy" src="/api/thumb?d=${p.digest}" alt=""><img class="dmini" loading="lazy" src="/api/depththumb?d=${p.digest}" alt="" title="depth (white = near)" onerror="this.style.visibility='hidden'">
+      <span class="t" title="${esc(p.name)}\n${esc(p.source)}\n(click to show)">${esc(p.name)}</span>${st ? `<span class="st">${st}</span>` : ''}
+      <button data-a="copy" title="copy the file name">⧉</button><button data-a="up" title="move up (earlier in the order; you can also drag the row)" ${i ? '' : 'disabled'}>↑</button><button data-a="down" title="move down (later in the order; you can also drag the row)" ${i < pl.length - 1 ? '' : 'disabled'}>↓</button><button data-a="out" title="Remove from the slideshow">✕</button></li>`;
+  }).join('') : '<li class="muted">This playlist is empty: add photos to it, or play another one (Playlists tab).</li>';
+  if ($('gopl').dataset.html !== html) { $('gopl').innerHTML = html; $('gopl').dataset.html = html; }
+  renderEditor();
+}
+
+// ---- live editor for the photo on the Go ----
+let edDigest = null, edPending = 0, edTimer = null, edView = 'photo', crop = [0.5, 0.5, 1];
+const SL = [['sDepth', 'vDepth', 'depthiness'], ['sSoft', 'vSoft', 'soften'], ['sFocus', 'vFocus', 'focus'], ['sPop', 'vPop', 'pop'], ['sBokeh', 'vBokeh', 'bokeh']];
+let lastRaw = null, depthShown = '', depthTimer = null;
+let unapplied = false, wasBusy = false, doneTimer = null, boosts = [], boostMode = false, drawBox = null;
+$('autoupd').checked = localStorage.getItem('autoupd') !== '0';
+$('autoupd').onchange = () => { localStorage.setItem('autoupd', $('autoupd').checked ? '1' : '0'); if ($('autoupd').checked && unapplied) sendSettings(true); };
+$('edapply').onclick = () => sendSettings(true);
+$('edDur').onchange = () => {
+  const v = $('edDur').value.trim();
+  post('/api/go/duration', { digest: edDigest, seconds: v ? +v : null })
+    .then(() => addMsg(v ? `This photo now stays ${Math.max(2, +v)} s` : `This photo uses the slideshow's time (${S.go.interval} s)`));
+};
+const SWAYNAME = { off: 'no sway', subtle: 'a subtle sway', gentle: 'a gentle sway', strong: 'a strong sway' };
+$('edSway').onchange = () => {
+  const v = $('edSway').value;
+  post('/api/go/sway', { digest: edDigest, level: v || null })
+    .then(() => addMsg((v ? `This photo now has ${SWAYNAME[v]} on the Go` : `This photo follows the slideshow's sway (${SWAYNAME[S.go.sway || 'off']})`) +
+      ' (applies at once, no Apply needed; the photo slowly swings left and right, best seen on a photo with a near subject)'));
+};
+$('gosway').onchange = () => {
+  const v = $('gosway').value;
+  const g = S.go, cur = g.index !== null ? g.playlist[g.index] : null, own = cur && (g.sways || {})[cur.digest];
+  post('/api/go/sway', { level: v }).then(() => addMsg(`Slideshow sway: ${v === 'off' ? 'off (photos stay still)' : v + ' (applies at once, no Apply needed)'}` +
+    (own ? `. The photo on the Go now has its own sway (${own}, set in Adjust), so it keeps that: set Adjust → Sway to "Slideshow's" to follow this.` : '')));
+};
+function drawBoosts() {
+  const box = $('cropbox'), img = $('edphoto');
+  box.querySelectorAll('.boostrect').forEach(e => e.remove());
+  if (!img.naturalWidth) return;
+  const W = img.clientWidth, H = img.clientHeight;
+  const all = boosts.map((b, i) => [b.box, String(i + 1)]).concat(drawBox ? [[drawBox, '']] : []);
+  for (const [[x0, y0, x1, y1], label] of all) {
+    const r = document.createElement('div'); r.className = 'boostrect';
+    Object.assign(r.style, { left: x0 * W + 'px', top: y0 * H + 'px', width: (x1 - x0) * W + 'px', height: (y1 - y0) * H + 'px' });
+    r.innerHTML = label ? `<span>${label}</span>` : ''; box.appendChild(r);
+  }
+}
+function renderBoostList() {
+  const html = boosts.map((b, i) => `<div class="row" data-i="${i}">Region ${i + 1}: boost <input type="range" min="0.5" max="4" step="0.1" value="${b.amount}" data-f="amt"><output>${(+b.amount).toFixed(1)}×</output><button data-a="del" title="remove this region">✕</button></div>`).join('');
+  if ($('boostlist').dataset.html !== html) { $('boostlist').innerHTML = html; $('boostlist').dataset.html = html; }
+}
+$('boostlist').oninput = e => {
+  const row = e.target.closest('[data-i]'); if (!row) return;
+  boosts[+row.dataset.i].amount = +e.target.value; row.querySelector('output').textContent = (+e.target.value).toFixed(1) + '×';
+  sendSettings();
+};
+$('boostlist').onclick = e => {
+  const b = e.target.closest('button'); if (!b) return;
+  boosts.splice(+b.closest('[data-i]').dataset.i, 1); $('boostlist').dataset.html = ''; renderBoostList(); drawBoosts(); sendSettings();
+};
+$('edboost').onclick = () => {
+  boostMode = !boostMode;
+  $('cropbox').classList.toggle('drawing', boostMode);
+  $('edboost').textContent = boostMode ? 'Drag a box on the photo… (click here to cancel)' : '＋ Boost depth in a region';
+  $('photocap').textContent = boostMode ? 'Drag a box around the subject' : 'Photo: drag frame to crop · click = focus';
+};
+function edSrc() { return '/api/thumb?d=' + edDigest; }
+function showDepth(ready) {   // the depth preview, with the cut-off applied (red = clipped)
+  const url = '/api/depththumb?d=' + edDigest + '&near=' + (+$('sCut').value / 255).toFixed(3) + ($('edInv').checked ? '&inv=1' : '') + (ready === false ? '&w=1' : '');
+  if (url !== depthShown) { depthShown = url; $('eddepth').src = url; }
+}
+function drawCrop() {
+  const img = $('edphoto'), win = $('cropwin');
+  if (!img.naturalWidth) { win.style.display = 'none'; return; }
+  const W = img.clientWidth, H = img.clientHeight, ia = img.naturalWidth / img.naturalHeight;
+  const A = $('edFit').value === 'stretch' ? ia : (S.go.aspect || 0.5625);   // stretch: the frame keeps the photo's shape
+  let w0 = ia > A ? H * A : W, h0 = ia > A ? H : W / A;
+  const s = 1 / Math.max(1, +$('sZoom').value), w = w0 * s, h = h0 * s;
+  const x = Math.min(Math.max(crop[0] * W - w / 2, 0), W - w), y = Math.min(Math.max(crop[1] * H - h / 2, 0), H - h);
+  Object.assign(win.style, { display: 'block', left: x + 'px', top: y + 'px', width: w + 'px', height: h + 'px' });
+}
+function renderEditor() {
+  const g = S.go, cur = g.index !== null ? g.playlist[g.index] : null;
+  $('goed').hidden = !cur; $('adjnone').hidden = !!cur;
+  if (!cur) return;
+  $('edDur').placeholder = g.interval;
+  if (document.activeElement !== $('edDur')) $('edDur').value = g.durations[cur.digest] || '';
+  if (document.activeElement !== $('edSway')) $('edSway').value = (g.sways || {})[cur.digest] || '';
+  if (edDigest !== cur.digest) {
+    edDigest = cur.digest; edPending = 0; lastRaw = null; unapplied = false; wasBusy = false;
+    $('edphoto').src = edSrc();
+  }
+  const sync = !edPending && !dragging && !unapplied;     // take the saved settings from the app
+  if (sync) {
+    crop = cur.settings.crop.slice();
+    if (document.activeElement !== $('edFit')) $('edFit').value = cur.settings.fit || 'crop';
+    $('edInv').checked = !!cur.settings.invert;
+    $('edLink').checked = cur.settings.sharpat == null;
+    if (document.activeElement !== $('sSharpAt')) $('sSharpAt').value = cur.settings.sharpat == null ? cur.settings.focus : cur.settings.sharpat;
+    $('edSharp').checked = !!cur.settings.sharp;
+    if (document.activeElement !== $('sZoom')) $('sZoom').value = 1 / crop[2];
+    if (document.activeElement !== $('sCut')) $('sCut').value = Math.round(cur.settings.near * 255);
+    if (!$('boostlist').contains(document.activeElement)) boosts = (cur.settings.boosts || []).map(b => ({ box: b.box.slice(), amount: b.amount }));
+  }
+  renderBoostList(); drawBoosts();
+  $('vZoom').textContent = (+$('sZoom').value).toFixed(2) + '×';
+  $('vCut').textContent = +$('sCut').value >= 255 ? '255 (none)' : $('sCut').value;
+  if (cur.from !== 'quilt') showDepth(cur.status === 'ready');
+  drawCrop();
+  $('edname').textContent = cur.name + (cur.custom ? ' · own settings' : ' · Go defaults');
+  $('edname').title = cur.source;
+  const FROM = { quilt: 'Looking Glass quilt (finished views)', rgbd: 'depth from the RGB-D file', 'photo+depth': 'photo + its depth file', samsung: 'Samsung Portrait photo + its stored depth', photo: 'photo, depth from our model' };
+  const isQ = cur.from === 'quilt';
+  for (const id of ['sDepth', 'sSoft', 'sFocus', 'sPop', 'sCut', 'edboost', 'edFit', 'edInv', 'sBokeh']) $(id).disabled = isQ;
+  $('edSharpLbl').hidden = !cur.isSamsung || isQ;
+  const srcHtml = `Made from: <b>${FROM[cur.from] || cur.from}</b>` +
+    (isQ && cur.canDepth ? ' <button data-src="auto" title="use the photo + depth instead, so depth, softening and focus can be adjusted">Use depth instead</button>' : '') +
+    (isQ && !cur.canDepth ? ' <span class="muted">(depth settings don\'t apply)</span>' : '') +
+    (['rgbd', 'photo+depth', 'samsung'].includes(cur.from) && cur.hasPhoto ? ' <button data-src="model" title="compute the depth with our model from the original photo instead of using the depth file">Use our depth model</button>' : '') +
+    (cur.from === 'photo' && cur.hasDepthFile ? ' <button data-src="auto" title="use the depth file next to the photo, or the depth the Samsung camera stored in it">Use the depth file</button>' : '') +
+    (!isQ && cur.hasQuilt ? ' <button data-src="quilt" title="experimental: Looking Glass\'s finished views (our quilt reader still looks wrong on the Go)">Try the quilt (experimental)</button>' : '');
+  if ($('edsrc').dataset.html !== srcHtml) { $('edsrc').innerHTML = srcHtml; $('edsrc').dataset.html = srcHtml; }
+  for (const [s, v, k] of SL) {
+    if (sync && document.activeElement !== $(s)) $(s).value = cur.settings[k];
+    $(v).textContent = (+$(s).value).toFixed(k === 'focus' ? 2 : 3);
+  }
+  syncSharpAt();
+  if (edPending && Date.now() - edPending > 1500 && cur.status === 'ready') edPending = 0;
+  // big, obvious state: red while the Go is being updated, a green flash when it shows the new version
+  const busy = !!edPending || cur.status === 'queued' || cur.status === 'rendering' || (g.open && !g.compare && cur.status === 'ready' && !cur.shown);
+  const ed = $('goed');
+  ed.classList.toggle('busy', busy);
+  ed.classList.toggle('unapplied', unapplied && !busy);
+  if (wasBusy && !busy) {
+    ed.classList.add('done'); clearTimeout(doneTimer);
+    doneTimer = setTimeout(() => ed.classList.remove('done'), 1200);   // then fades back (CSS transition)
+  }
+  wasBusy = busy;
+  $('edapply').hidden = $('autoupd').checked;
+  $('edapply').disabled = !unapplied;
+  $('edcmp').classList.toggle('on', !!g.compare);
+  $('edcmp').textContent = g.compare ? 'The Go shows the DEFAULT · click to go back to your edit' : 'Compare with default on the Go';
+  $('edstat').textContent = g.compare ? 'The Go shows the DEFAULT version (click the yellow button to go back)'
+    : busy ? (cur.status === 'error' ? 'Error: ' + (cur.error || '') : 'Updating the Go… (it keeps the previous version until the new one is ready)')
+    : unapplied ? 'Changes not applied yet: press "Apply to Go"'
+    : cur.status === 'error' ? 'Error: ' + (cur.error || '')
+    : cur.shown ? '✓ On the Go since ' + (g.shownAt || '') : g.open ? 'Ready' : 'Ready (the Go window is closed)';
+}
+function sendSettings(force) {
+  clearTimeout(edTimer);
+  if (!$('autoupd').checked && !force) { unapplied = true; return; }
+  unapplied = false;
+  edPending = Date.now();
+  edTimer = setTimeout(() => {
+    const s = {}; for (const [sl, , k] of SL) s[k] = +$(sl).value;
+    s.crop = [crop[0], crop[1], 1 / Math.max(1, +$('sZoom').value)];
+    s.fit = $('edFit').value;
+    s.invert = $('edInv').checked;
+    s.sharpat = $('edLink').checked ? null : +$('sSharpAt').value;
+    s.sharp = $('edSharp').checked;
+    s.near = Math.min(1, +$('sCut').value / 255);
+    s.boosts = boosts;
+    post('/api/go/settings', { digest: edDigest, settings: s });
+  }, force ? 0 : 250);
+}
+for (const [s, v, k] of SL) $(s).oninput = () => { $(v).textContent = (+$(s).value).toFixed(k === 'focus' ? 2 : 3); sendSettings(); };
+$('edFit').onchange = () => { drawCrop(); sendSettings(); };
+$('sFocus').addEventListener('input', () => syncSharpAt());
+$('edInv').onchange = () => { depthShown = null; sendSettings(); setTimeout(showDepth, 400); };
+$('edSharp').onchange = () => sendSettings();
+function syncSharpAt() {            // linked: Sharp at shows (and follows) the still point
+  const linked = $('edLink').checked;
+  if (linked) $('sSharpAt').value = $('sFocus').value;
+  $('sSharpAt').disabled = linked || $('sFocus').disabled;
+  $('edClickBox').hidden = linked;
+  $('vSharpAt').textContent = (+$('sSharpAt').value).toFixed(2) + (linked ? ' 🔗' : '');
+}
+$('edLink').onchange = () => { syncSharpAt(); sendSettings(); };
+$('sSharpAt').oninput = () => { syncSharpAt(); sendSettings(); };
+$('edClick').value = localStorage.getItem('edClick') || 'sharp';
+$('edClick').onchange = () => localStorage.setItem('edClick', $('edClick').value);
+$('edvcopy').onclick = async () => {
+  const r = await post('/api/go/vcopy', { digest: edDigest });
+  addMsg(r.error || 'Virtual copy added after the original and shown on the Go: give it its own crop/settings here');
+};
+$('sZoom').oninput = () => { $('vZoom').textContent = (+$('sZoom').value).toFixed(2) + '×'; drawCrop(); sendSettings(); };
+$('edreset').onclick = () => { edPending = Date.now(); post('/api/go/settings', { digest: edDigest, reset: true }); };
+$('edcrop').onclick = () => { edPending = Date.now(); crop = [0.5, 0.5, 1]; $('sZoom').value = 1; drawCrop(); post('/api/go/settings', { digest: edDigest, settings: { crop: null } }); };
+$('edphoto').onload = () => { drawCrop(); drawBoosts(); };
+$('goshuf').onclick = () => post('/api/go/order', { mode: 'shuffle' }).then(() => addMsg('Slideshow shuffled'));
+$('gosort').onclick = () => post('/api/go/order', { mode: 'name' }).then(() => addMsg('Slideshow sorted by name'));
+$('goexpall').onclick = async () => { addMsg('Pick a folder for the RGB-D files (a Windows dialog opens)…', true); const r = await post('/api/go/export', { all: true }); addMsg(r.msg || r.error); };
+$('edexp').onclick = async () => { addMsg('Pick a folder for the RGB-D file (a Windows dialog opens)…', true); const r = await post('/api/go/export', { digest: edDigest }); addMsg(r.msg || r.error); };
+$('edrmfolder').onclick = () => {
+  const cur = S.go.playlist[S.go.index]; if (!cur) return;
+  const folder = cur.source.replace(/[\\/][^\\/]*$/, '');
+  const n = S.go.playlist.filter(p => p.source.replace(/[\\/][^\\/]*$/, '') === folder).length;
+  if (confirm(`Remove all ${n} photo(s) from\n${folder}\nfrom the playing playlist? (The files are not touched.)`)) post('/api/go/order', { mode: 'removefolder', folder }).then(() => addMsg(`Removed ${n} photo(s) from the playlist`));
+};
+$('gocachemb').onchange = () => post('/api/go/cache', { mb: +$('gocachemb').value });
+document.addEventListener('keydown', e => {   // ← → step, Space play/pause (not while typing)
+  if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName) && document.activeElement.type !== 'range' && document.activeElement.type !== 'checkbox') return;
+  if (document.activeElement.classList.contains('gitems')) return;   // keys belong to the gallery there
+  if (!S || !S.go.playlist.length) return;
+  if (e.key === 'ArrowRight') { post('/api/go/nav', { to: 'next' }); e.preventDefault(); }
+  if (e.key === 'ArrowLeft') { post('/api/go/nav', { to: 'prev' }); e.preventDefault(); }
+  if (e.key === ' ') { post('/api/go/play', { playing: !S.go.playing }); e.preventDefault(); }
+});
+$('edsrc').onclick = e => {
+  const b = e.target.closest('button'); if (!b) return;
+  edPending = Date.now(); post('/api/go/settings', { digest: edDigest, settings: { source: b.dataset.src } });
+};
+$('edcmp').onclick = async () => {   // toggle (holding didn't work on touch)
+  const on = !S.go.compare;
+  const r = await post('/api/go/compare', { on });
+  if (r.error) addMsg(r.error); else { S.go.compare = on; renderEditor(); }
+};
+$('sCut').oninput = () => {
+  $('vCut').textContent = +$('sCut').value >= 255 ? '255 (none)' : $('sCut').value;
+  clearTimeout(depthTimer); depthTimer = setTimeout(showDepth, 120);
+  sendSettings();
+};
+// drag the frame to crop; a click without movement sets the focus there
+let dragging = null;
+function photoFrac(e) {
+  const r = $('edphoto').getBoundingClientRect();
+  return [Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))];
+}
+$('cropbox').addEventListener('pointerdown', e => {
+  const img = $('edphoto'); if (!img.naturalWidth) return;
+  $('cropbox').setPointerCapture(e.pointerId);
+  if (boostMode) { const p = photoFrac(e); drawBox = [p[0], p[1], p[0], p[1]]; drawBox.start = p; drawBoosts(); return; }
+  dragging = { x: e.clientX, y: e.clientY, c: crop.slice(), moved: false };
+});
+$('cropbox').addEventListener('pointermove', e => {
+  if (drawBox) {
+    const p = photoFrac(e), s = drawBox.start;
+    const nb = [Math.min(s[0], p[0]), Math.min(s[1], p[1]), Math.max(s[0], p[0]), Math.max(s[1], p[1])]; nb.start = s;
+    drawBox = nb; drawBoosts(); return;
+  }
+  if (!dragging) return;
+  const img = $('edphoto'), dx = e.clientX - dragging.x, dy = e.clientY - dragging.y;
+  if (Math.abs(dx) + Math.abs(dy) > 4) dragging.moved = true;
+  if (!dragging.moved) return;
+  crop = [Math.min(1, Math.max(0, dragging.c[0] + dx / img.clientWidth)), Math.min(1, Math.max(0, dragging.c[1] + dy / img.clientHeight)), crop[2]];
+  // keep the centre where the frame can actually be (it stops at the photo's edges)
+  const win = $('cropwin'); drawCrop();
+  crop[0] = (win.offsetLeft + win.offsetWidth / 2) / img.clientWidth; crop[1] = (win.offsetTop + win.offsetHeight / 2) / img.clientHeight;
+  edPending = Date.now();
+});
+$('cropbox').addEventListener('pointerup', async e => {
+  if (drawBox) {     // a new region to boost
+    const b = drawBox; drawBox = null;
+    if (b[2] - b[0] > 0.03 && b[3] - b[1] > 0.03) { boosts.push({ box: [b[0], b[1], b[2], b[3]], amount: 2.0 }); renderBoostList(); sendSettings(); }
+    drawBoosts(); $('edboost').onclick();   // leaves drawing mode
+    return;
+  }
+  const d = dragging; dragging = null; if (!d) return;
+  if (d.moved) { sendSettings(); return; }
+  const [x, y] = photoFrac(e);
+  const res = await post('/api/go/depthat', { digest: edDigest, x, y });
+  if (res.error) { alert(res.error); return; }
+  lastRaw = res.raw;
+  if (e.shiftKey) {   // Shift+click: cut off everything as near as this spot (e.g. a rock in front)
+    $('sCut').value = Math.max(60, Math.round(res.raw * 255) - 4);
+    $('sCut').oninput();
+    return;
+  }
+  // plain click: the still point and/or Sharp at there (in the depth as rendered, after the cut-off)
+  const v = Math.min(1, res.raw / Math.max(0.01, +$('sCut').value / 255)).toFixed(2);
+  const what = $('edLink').checked ? 'both' : $('edClick').value;
+  if (what !== 'sharp') { $('sFocus').value = v; $('vFocus').textContent = (+v).toFixed(2); }
+  if (what !== 'still') $('sSharpAt').value = v;
+  syncSharpAt();
+  addMsg(what === 'both' ? `Still point and sharp area set to depth ${v}` : what === 'sharp' ? `Sharp at depth ${v} (the still point is unchanged)` : `Still point set to depth ${v} (Sharp at is unchanged)`);
+  sendSettings();
+});
+function goList() { return S.go.playlist.map(p => p.digest); }
+$('addgo').onclick = () => {
+  if (confirm(`Add EVERY photo in the pasted path(s) to "${selList().name}"?\n\nTo pick only some, press Cancel, then Browse.`)) doAdd('/api/go/add', { pid: selPl }, $('addgo'));
+};
+$('browse').onclick = async () => {
+  $('browse').disabled = true;
+  try {
+    const r = await post('/api/pickfolder');
+    if (r.path) { $('paths').value = r.path; browseTo([r.path]); }
+  } finally { $('browse').disabled = false; }
+};
+
+// ---- thumbnail gallery with Explorer-style selection (click, Ctrl/Shift+click, drag a box, Ctrl+A, ✓ for touch) ----
+function makeGallery(root, opts) {
+  // opts.buttons: [{ g, label(n, G), title, primary, needSel, run(selected, G) }]; opts.onReorder(keys) enables drag-to-reorder
+  const btns = opts.buttons || [];
+  root.innerHTML = `<div class="galbar">
+      <span class="galwhere"></span>
+      <button data-g="max" class="gmax" title="fill the whole window with this gallery (again or Esc: back)">⛶ Maximize</button>
+      <span class="muted gcount"></span>
+      <button data-g="all" title="select every photo shown (Ctrl+A)">Select all</button>
+      <button data-g="none" title="clear the selection (Esc)">None</button>
+      <button data-g="inv" title="select the unselected ones instead">Invert</button>
+      <span class="subtabs gview" title="thumbnail view"><button data-g="vL" title="large thumbnails (size: the slider)">▦ Large</button><button data-g="vS" title="small thumbnails: many more photos on screen">▪ Small</button></span>
+      <label class="small muted" title="large thumbnail size">Size <input type="range" class="gsize" min="90" max="280" value="${lsGet('gsize') || 140}"></label>
+      ${btns.map(b => `<button data-g="${b.g}" class="${b.primary ? 'primary' : ''}" title="${esc(b.title || '')}">${esc(b.label(0))}</button>`).join('')}
+    </div>
+    <div class="gitems" tabindex="0"></div>`;
+  const box = root.querySelector('.gitems'), bar = root.querySelector('.galbar');
+  const G = { items: [], dirs: [], parent: null, sel: new Set(), anchor: -1 };
+  const setSize = v => { box.style.setProperty('--gs', (root.classList.contains('small') ? 70 : v) + 'px'); };
+  const setView = small => {                     // remembered per gallery
+    root.classList.toggle('small', small); lsSet('gview_' + root.id, small ? 'S' : 'L');
+    bar.querySelector('[data-g="vS"]').classList.toggle('on', small); bar.querySelector('[data-g="vL"]').classList.toggle('on', !small);
+    setSize(root.querySelector('.gsize').value);
+  };
+  setView(lsGet('gview_' + root.id) === 'S');
+  root.querySelector('.gsize').oninput = e => { if (root.classList.contains('small')) setView(false); setSize(e.target.value); lsSet('gsize', e.target.value); };
+  function refreshSel() {
+    for (const t of box.querySelectorAll('.gt[data-k]')) t.classList.toggle('sel', G.sel.has(G.items[+t.dataset.k].key));
+    const n = G.sel.size;
+    bar.querySelector('.gcount').textContent = `${n} of ${G.items.length} selected`;
+    for (const b of btns) {
+      const el = bar.querySelector(`[data-g="${b.g}"]`);
+      el.textContent = b.label(n, G); el.disabled = (b.needSel !== false && !n) || (b.enabled && !b.enabled(n, G));
+    }
+  }
+  function setMax(on) {
+    root.classList.toggle('max', on); document.body.classList.toggle('galmax', on);
+    bar.querySelector('.gmax').textContent = on ? '⛶ Restore' : '⛶ Maximize';
+  }
+  G.busy = () => !!(down && down.moved);
+  G.loading = (text, where) => {                 // empty and blocked until the next G.set
+    G.items = []; G.dirs = []; G.parent = null; G.sel.clear(); G.anchor = -1;
+    root.classList.add('busy');
+    bar.querySelector('.galwhere').innerHTML = where || '';
+    box.innerHTML = `<div class="gload">⏳ ${esc(text)}</div>`; box.dataset.html = ''; box.scrollTop = 0;
+    refreshSel();
+  };
+  G.set = (items, where, dirs, parent) => {
+    if (G.busy()) return;                        // never redraw under a drag
+    root.classList.remove('busy');
+    const keep = new Set(items.map(i => i.key));
+    G.sel = new Set([...G.sel].filter(k => keep.has(k)));
+    G.items = items; G.dirs = dirs || []; G.parent = parent || null;
+    if (G.anchor >= items.length) G.anchor = -1;
+    bar.querySelector('.galwhere').innerHTML = where || '';
+    const dHtml = (G.parent ? `<div class="gt dir" data-dir="${esc(G.parent)}" title="${esc(G.parent)}"><div class="dicon">⬑</div><div class="gn">Up</div></div>` : '') +
+      G.dirs.map(d => `<div class="gt dir" data-dir="${esc(d.path)}" title="open ${esc(d.path)}"><div class="dicon">📁</div><div class="gn">${esc(d.name)}</div></div>`).join('');
+    const html = dHtml + items.map((it, i) => `<div class="gt${it.cls ? ' ' + it.cls : ''}" data-k="${i}" title="${esc(it.title || it.name)}"><span class="chk" title="select / unselect (keeps the others)">✓</span>
+      <img loading="lazy" src="${it.thumb}" alt="" draggable="false" onerror="this.style.visibility='hidden'"><div class="gn">${esc(it.name)}</div><div class="gb">${it.badges || ''}</div></div>`).join('')
+      + (items.length || G.dirs.length ? '' : `<div class="muted">${opts.empty || 'No photos here.'}</div>`);
+    if (box.dataset.html !== html) { box.innerHTML = html; box.dataset.html = html; }
+    refreshSel();
+  };
+  G.selected = () => G.items.filter(i => G.sel.has(i.key));
+  G.refreshSel = refreshSel;
+  bar.onclick = e => {
+    const el = e.target.closest('button'); if (!el) return;
+    const g = el.dataset.g;
+    if (g === 'max') { setMax(!root.classList.contains('max')); return; }
+    if (g === 'vL' || g === 'vS') { setView(g === 'vS'); return; }
+    if (g === 'all') G.sel = new Set(G.items.map(i => i.key));
+    if (g === 'none') G.sel.clear();
+    if (g === 'inv') G.sel = new Set(G.items.filter(i => !G.sel.has(i.key)).map(i => i.key));
+    const b = btns.find(x => x.g === g); if (b) b.run(G.selected(), G);
+    refreshSel();
+  };
+  box.addEventListener('keydown', e => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') { G.sel = new Set(G.items.map(i => i.key)); refreshSel(); e.preventDefault(); e.stopPropagation(); }
+    if (e.key === 'Escape') { if (G.sel.size) { G.sel.clear(); refreshSel(); } else if (root.classList.contains('max')) setMax(false); }
+  });
+  const pos = e => { const r = box.getBoundingClientRect(); return [e.clientX - r.left + box.scrollLeft, e.clientY - r.top + box.scrollTop]; };
+  let down = null, mark = null, scrollT = null;
+  function dropTarget(e) {        // [index to insert before, tile, after?]
+    let best = null, bd = 1e9;
+    for (const t of box.querySelectorAll('.gt[data-k]')) {
+      const r = t.getBoundingClientRect();
+      if (e.clientY < r.top - 6 || e.clientY > r.bottom + 6) continue;
+      const d = Math.abs(e.clientX - (r.left + r.width / 2));
+      if (d < bd) { bd = d; best = t; }
+    }
+    if (!best) return null;
+    const r = best.getBoundingClientRect(), after = e.clientX > r.left + r.width / 2;
+    return [+best.dataset.k + (after ? 1 : 0), best, after];
+  }
+  function autoScroll(e) {
+    clearInterval(scrollT);
+    const r = box.getBoundingClientRect(), edge = 40;
+    const v = e.clientY < r.top + edge ? -12 : e.clientY > r.bottom - edge ? 12 : 0;
+    if (v) scrollT = setInterval(() => { box.scrollTop += v; }, 30);
+  }
+  box.addEventListener('pointerdown', e => {
+    if (e.button) return;
+    box.focus({ preventScroll: true });
+    const dir = e.target.closest('.dir'); if (dir) { opts.onDir && opts.onDir(dir.dataset.dir); return; }
+    const t = e.target.closest('.gt[data-k]'), k = t ? +t.dataset.k : -1;
+    if (e.target.closest('.chk') && t) {         // touch-friendly: toggle one, keep the rest
+      const key = G.items[k].key; G.sel.has(key) ? G.sel.delete(key) : G.sel.add(key); G.anchor = k; refreshSel(); e.preventDefault(); return;
+    }
+    const [x, y] = pos(e);
+    down = { x, y, k, ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey, base: new Set(G.sel), moved: false, id: e.pointerId,
+             mode: e.pointerType === 'touch' ? null : k >= 0 && opts.onReorder ? 'drag' : 'lasso' };
+  });
+  box.addEventListener('pointermove', e => {
+    if (!down || !down.mode) return;
+    const [x, y] = pos(e);
+    if (!down.moved && Math.abs(x - down.x) + Math.abs(y - down.y) < 8) return;
+    if (!down.moved) {
+      down.moved = true; box.setPointerCapture(down.id);
+      if (down.mode === 'lasso') { down.band = document.createElement('div'); down.band.className = 'band'; box.appendChild(down.band); }
+      else {                                     // dragging a photo moves it, with the selection if it's part of it
+        const key = G.items[down.k].key;
+        if (!G.sel.has(key)) { G.sel = new Set([key]); G.anchor = down.k; refreshSel(); }
+        mark = document.createElement('div'); mark.className = 'dropmark'; box.appendChild(mark);
+        box.classList.add('dragging');
+      }
+    }
+    if (down.mode === 'lasso') {
+      const x0 = Math.min(x, down.x), y0 = Math.min(y, down.y), x1 = Math.max(x, down.x), y1 = Math.max(y, down.y);
+      Object.assign(down.band.style, { left: x0 + 'px', top: y0 + 'px', width: x1 - x0 + 'px', height: y1 - y0 + 'px' });
+      G.sel = down.ctrl ? new Set(down.base) : new Set();
+      for (const t of box.querySelectorAll('.gt[data-k]')) {
+        if (t.offsetLeft < x1 && t.offsetLeft + t.offsetWidth > x0 && t.offsetTop < y1 && t.offsetTop + t.offsetHeight > y0) G.sel.add(G.items[+t.dataset.k].key);
+      }
+      refreshSel();
+    } else {
+      const d = dropTarget(e); down.drop = d ? d[0] : null;
+      if (d) Object.assign(mark.style, { display: 'block', left: (d[1].offsetLeft + (d[2] ? d[1].offsetWidth : 0) - 3) + 'px', top: d[1].offsetTop + 'px', height: d[1].offsetHeight + 'px' });
+      else mark.style.display = 'none';
+    }
+    autoScroll(e);
+  });
+  const up = () => {
+    clearInterval(scrollT);
+    const d = down; down = null; if (!d) return;
+    if (d.band) d.band.remove();
+    if (mark) { mark.remove(); mark = null; box.classList.remove('dragging'); }
+    if (d.moved) {
+      if (d.mode === 'drag' && d.drop !== null && d.drop !== undefined) {
+        const keys = G.items.map(i => i.key), moving = keys.filter(k => G.sel.has(k));
+        const before = keys.slice(0, d.drop).filter(k => !G.sel.has(k)).length;
+        const rest = keys.filter(k => !G.sel.has(k));
+        rest.splice(before, 0, ...moving);
+        if (rest.join() !== keys.join()) opts.onReorder(rest);
+      }
+      return;
+    }
+    if (d.k < 0) { if (!d.ctrl) { G.sel.clear(); refreshSel(); } return; }
+    const key = G.items[d.k].key;
+    if (d.shift && G.anchor >= 0) {
+      const [a, b] = [Math.min(G.anchor, d.k), Math.max(G.anchor, d.k)];
+      if (!d.ctrl) G.sel.clear();
+      for (let i = a; i <= b; i++) G.sel.add(G.items[i].key);
+    } else if (d.ctrl) { G.sel.has(key) ? G.sel.delete(key) : G.sel.add(key); G.anchor = d.k; }
+    else { G.sel = new Set([key]); G.anchor = d.k; }
+    refreshSel();
+  };
+  box.addEventListener('pointerup', up);
+  box.addEventListener('pointercancel', () => { clearInterval(scrollT); if (down && down.band) down.band.remove(); if (mark) { mark.remove(); mark = null; } down = null; });
+  box.addEventListener('dblclick', e => { const t = e.target.closest('.gt[data-k]'); if (t && opts.onOpen) opts.onOpen(G.items[+t.dataset.k]); });
+  return G;
+}
+
+async function addPaths(paths, label) {
+  const p = selList(); if (!p || !paths.length) return;
+  addMsg(`Adding ${paths.length} photo(s) to "${p.name}"…`, true);
+  const r = await post('/api/go/add', { paths, pid: p.id });
+  addMsg(r.msg || r.error || 'Done.');
+}
+
+// Add photos: browse the pasted paths
+let brPaths = [];
+const addBtn = run => ({ g: 'add', primary: true, title: 'add the selected photos to the playlist open on the left',
+  label: n => n && selList() ? `Add ${n} selected to "${selList().name}"` : 'Add selected', enabled: () => !!selList(), run });
+const brG = makeGallery($('brgal'), {
+  buttons: [addBtn(async sel => { await addPaths(sel.map(i => i.path)); brG.sel.clear(); browseTo(brPaths, true); })],
+  onDir: path => { $('paths').value = path; browseTo([path]); },
+});
+function brItems(r) {
+  const open = selDigests();
+  return r.pics.map(p => ({ key: p.path, path: p.path, name: p.name, title: p.path, thumb: '/api/fthumb?p=' + encodeURIComponent(p.path),
+    badges: (p.digest && open.has(p.digest) ? '<span class="chip ready" title="already in the open playlist">✓ in list</span>' : '') +
+            (p.kind === 'rgbd' ? '<span class="chip" title="an RGB-D file (photo | depth)">RGB-D</span>' : p.depth ? '<span class="chip" title="has a depth file next to it">D</span>' : '') +
+            (p.quilt ? '<span class="chip" title="has a Looking Glass quilt next to it">Q</span>' : '') +
+            (p.goFrame ? '<span class="chip ready" title="its Go frame is ready on this PC: shows on the Go instantly">Go ✓</span>' : '') +
+            (p.portrait ? '<span class="chip ready" title="a Portrait video of it is ready on this PC (Converted → For the Portrait)">Portrait ✓</span>' : '') }));
+}
+let brSeq = 0;
+async function browseTo(paths, quiet) {
+  paths = paths.map(s => s.trim()).filter(Boolean);
+  if (!paths.length) { addMsg('Paste a folder or photo path first (or use Pick folder…).'); return; }
+  brPaths = paths; $('brgal').hidden = false;
+  const my = ++brSeq, name = paths.length === 1 ? paths[0] : paths.length + ' paths';
+  if (!quiet) {                                  // clear at once, so a click visibly did something
+    brG.loading(`Loading ${name}… (big folders take a few seconds)`, `📁 <b>${esc(name)}</b>`);
+    addMsg('Reading ' + name + '…', true);
+  }
+  let r;
+  try { r = await post('/api/browse', { paths }); }
+  catch (e) { if (my === brSeq) brG.loading('Reading failed: ' + e + '. Try Browse again.'); return; }
+  if (my !== brSeq) return;                      // a newer folder was opened meanwhile
+  const where = r.folder ? `📁 <b>${esc(r.folder)}</b>` : `${paths.length} path(s)`;
+  brG.set(brItems(r), where + (r.missing.length ? ` <span style="color:var(--bad)">· not found: ${esc(r.missing.join(', '))}</span>` : ''), r.dirs, r.parent);
+  if (!quiet) addMsg(`${r.pics.length} photo(s)` + (r.dirs.length ? ` and ${r.dirs.length} folder(s)` : '') + ' shown: select some, then "Add selected".');
+}
+$('brgo').onclick = () => browseTo($('paths').value.split(/\r?\n/));
+$('paths').addEventListener('keydown', e => { if (e.key === 'Enter' && e.ctrlKey) { browseTo($('paths').value.split(/\r?\n/)); e.preventDefault(); } });
+
+// Converted: For the Go (all known photos) / For the Portrait (videos)
+const cvG = makeGallery($('cvgal'), { buttons: [addBtn(async sel => { await addPaths(sel.filter(i => i.exists).map(i => i.path)); cvG.sel.clear(); loadGoGallery(); })] });
+
+// Playlists: the open playlist as thumbnails (select, remove, drag to reorder)
+const plG = makeGallery($('plgal'), {
+  empty: 'Empty: add photos in the right pane (Add photos → Browse).',
+  onReorder: keys => setItems(keys),
+  onOpen: it => { if (selPl === S.go.active) { post('/api/go/nav', { to: selList().items.indexOf(it.key) }); showTab('right', 'tAdj'); } },
+  buttons: [
+    { g: 'top', label: () => '⤒ Top', title: 'move the selected photos to the start of the playlist',
+      run: sel => { const k = new Set(sel.map(i => i.key)); const l = selList().items; setItems([...l.filter(d => k.has(d)), ...l.filter(d => !k.has(d))]); } },
+    { g: 'bottom', label: () => '⤓ Bottom', title: 'move the selected photos to the end of the playlist',
+      run: sel => { const k = new Set(sel.map(i => i.key)); const l = selList().items; setItems([...l.filter(d => !k.has(d)), ...l.filter(d => k.has(d))]); } },
+    { g: 'rm', label: n => n ? `✕ Remove ${n}` : '✕ Remove', title: 'take the selected photos out of this playlist (the files are not touched)',
+      run: (sel, G) => { const k = new Set(sel.map(i => i.key)); if (sel.length > 5 && !confirm(`Remove ${sel.length} photos from "${selList().name}"? (The files are not touched.)`)) return; setItems(selList().items.filter(d => !k.has(d))); G.sel.clear(); } },
+    { g: 'rmall', label: () => 'Remove all', needSel: false, enabled: (n, G) => G.items.length > 0, title: 'empty this playlist (the files are not touched)',
+      run: (sel, G) => { if (confirm(`Remove ALL ${G.items.length} photos from "${selList().name}"? (The files are not touched; the playlist stays, empty.)`)) { setItems([]); G.sel.clear(); } } },
+  ],
+});
+function renderPlGallery() {
+  const p = selList(); if (!p || $('plgal').hidden) return;
+  const g = S.go, isAct = p.id === g.active, cur = isAct && g.index !== null && g.playlist[g.index] ? g.playlist[g.index].digest : null;
+  plG.set(p.items.map((d, i) => ({ key: d, name: g.names[d] || d, thumb: '/api/thumb?d=' + d, cls: d === cur ? 'cur' : '',
+    title: (g.names[d] || d) + '\ndrag to move (with the other selected photos)' + (isAct ? '; double-click: show on the Go and adjust' : ''),
+    badges: `<span class="chip">${i + 1}</span>` + (d.includes('-v') ? `<span class="chip dev" title="virtual copy ${d.split('-v')[1]}: same file, its own settings">⧉${d.split('-v')[1]}</span>` : '') + (d === cur ? '<span class="chip ready" title="on the Go now">▶ now</span>' : '') +
+            (g.durations[d] ? `<span class="chip dev" title="its own display time (set in Adjust)">${g.durations[d]} s</span>` : '') +
+            ((g.sways || {})[d] ? `<span class="chip dev" title="its own sway: ${g.sways[d]} (set in Adjust)">${g.sways[d] === 'off' ? '⏸' : g.sways[d] === 'strong' ? '〰〰' : g.sways[d] === 'subtle' ? '∿' : '〰'}</span>` : '') })),
+    `<b>${esc(p.name)}</b> <span class="muted">· drag photos to reorder</span>`);
+}
+function setPlView(v) {
+  $('plitems').hidden = v !== 'list'; $('plgal').hidden = v !== 'grid';
+  for (const b of document.querySelectorAll('#plview button')) b.classList.toggle('on', b.dataset.v === v);
+  lsSet('plview', v); if (S) renderPlGallery();
+}
+$('plview').onclick = e => { const b = e.target.closest('button'); if (b) setPlView(b.dataset.v); };
+setPlView(lsGet('plview') || 'list');
+
+// ---- panes: hide one to give the other the full width ----
+function setHidden(pane, on) {
+  const m = document.querySelector('main'), other = pane === 'left' ? 'right' : 'left';
+  if (on) m.classList.remove('hide-' + other);
+  m.classList.toggle('hide-' + pane, on);
+  lsSet('hide_left', m.classList.contains('hide-left') ? '1' : '0');
+  lsSet('hide_right', m.classList.contains('hide-right') ? '1' : '0');
+  if (S) render();
+}
+for (const b of document.querySelectorAll('.panehide')) b.onclick = () => setHidden(b.dataset.p, true);
+for (const b of document.querySelectorAll('.paneshow')) b.onclick = () => setHidden(b.dataset.p, false);
+if (lsGet('hide_left') === '1') setHidden('left', true); else if (lsGet('hide_right') === '1') setHidden('right', true);
+let cvTimer = null;
+async function loadGoGallery() {
+  clearTimeout(cvTimer);
+  if (!$('tConv').classList.contains('on') || $('convgo').hidden) return;
+  try {
+    const r = await (await fetch('/api/gogallery')).json();
+    $('cvcount').textContent = r.items.length;
+    cvG.set(r.items.map(it => ({ key: it.digest, path: it.path, exists: it.exists, name: it.name, title: it.path + (it.lists.length ? '\nin: ' + it.lists.join(', ') : '\nin no playlist'),
+      thumb: '/api/thumb?d=' + it.digest,
+      badges: (it.frame ? '<span class="chip ready" title="its Go frame is ready on this PC: shows instantly">Go ✓</span>' : '<span class="chip" title="no Go frame yet: made when its playlist plays on the Go">Go –</span>') +
+              (it.depth ? '<span class="chip" title="depth ready (a depth/RGB-D file, or computed by our model)">D</span>' : '') +
+              (it.custom ? '<span class="chip dev" title="has its own Go settings (Adjust)">edited</span>' : '') +
+              (it.exists ? '' : '<span class="chip error" title="the photo file is no longer there">missing</span>') +
+              (it.lists.length ? `<span class="chip" title="in: ${esc(it.lists.join(', '))}">${it.lists.length} list${it.lists.length > 1 ? 's' : ''}</span>` : '') })),
+      `${r.items.length} photo(s) known for the Go` + (r.serial ? ` · frames for ${esc(r.serial)}` : ''));
+  } catch (e) { /* the next poll tries again */ }
+  cvTimer = setTimeout(loadGoGallery, 5000);
+}
+function showSub(id) {
+  for (const s of document.querySelectorAll('#tConv > .sub')) s.hidden = s.id !== id;
+  for (const b of document.querySelectorAll('#convsub button')) b.classList.toggle('on', b.dataset.sub === id);
+  lsSet('convsub', id); loadGoGallery();
+}
+$('convsub').onclick = e => { const b = e.target.closest('button'); if (b) showSub(b.dataset.sub); };
+showSub(lsGet('convsub') || 'convgo');
+for (const b of document.querySelectorAll('#right > .tabs button')) b.addEventListener('click', () => setTimeout(loadGoGallery, 0));
+$('goopen').onclick = async () => { const r = await post('/api/go/open', { open: !S.go.open }); if (r.error) alert(r.error); };
+$('goprev').onclick = () => post('/api/go/nav', { to: 'prev' });
+$('gonext').onclick = () => post('/api/go/nav', { to: 'next' });
+$('goplay').onclick = () => post('/api/go/play', { playing: !S.go.playing });
+$('goint').onchange = () => post('/api/go/play', { interval: +$('goint').value });
+$('gopl').onclick = e => {
+  const li = e.target.closest('li'); if (!li || li.dataset.i === undefined) return;
+  const i = +li.dataset.i, b = e.target.closest('button'), l = goList();
+  if (!b) { showTab('right', 'tAdj'); return post('/api/go/nav', { to: i }); }
+  if (b.dataset.a === 'copy') {
+    const name = S.go.playlist[i].name;
+    navigator.clipboard.writeText(name).then(() => addMsg('Copied: ' + name), () => addMsg('Copy failed; the name is: ' + name));
+    return;
+  }
+  if (b.dataset.a === 'up') [l[i - 1], l[i]] = [l[i], l[i - 1]];
+  if (b.dataset.a === 'down') [l[i + 1], l[i]] = [l[i], l[i + 1]];
+  if (b.dataset.a === 'out') l.splice(i, 1);
+  post('/api/go/playlist', { playlist: l });
+};
+let goDrag = null;
+$('gopl').addEventListener('dragstart', e => { const li = e.target.closest('li'); goDrag = +li.dataset.i; li.classList.add('drag'); });
+$('gopl').addEventListener('dragend', e => { const li = e.target.closest('li'); if (li) li.classList.remove('drag'); });
+$('gopl').addEventListener('dragover', e => e.preventDefault());
+$('gopl').addEventListener('drop', e => {
+  e.preventDefault(); const li = e.target.closest('li'); if (!li || goDrag === null) return;
+  const l = goList(), [m] = l.splice(goDrag, 1); l.splice(+li.dataset.i, 0, m); goDrag = null;
+  post('/api/go/playlist', { playlist: l });
+});
+
+$('apply').onclick = async () => { $('apply').disabled = true; await post('/api/apply', { playlist: draft }); base = draft.slice(); dirty = false; };
+$('revert').onclick = () => { draft = base.slice(); dirty = false; render(); };
+$('rescan').onclick = () => post('/api/rescan');
+poll();
+</script>
+</body>
+</html>

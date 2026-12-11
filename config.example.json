@@ -1,0 +1,9 @@
+{
+  "_help": "Copy to config.json and keep only the lines you change. Relative paths are relative to this folder; %VARS% are expanded. Defaults shown.",
+  "library": "library",
+  "runtime": "runtime",
+  "models": "models",
+  "backup": "device-backup",
+  "out": "out",
+  "model": "da2-small"
+}

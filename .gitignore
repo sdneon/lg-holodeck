@@ -1,0 +1,10 @@
+# made by setup.bat / the app, per PC
+runtime/
+models/
+library/
+out/
+device-backup/
+config.json
+__pycache__/
+*.pyc
+kernel.errors.txt
