@@ -81,7 +81,14 @@ def file_digest(path):
 
 def base_digest(d):
     """A virtual copy '<digest>-v<N>' (same photo, own Go settings) -> the photo's digest."""
-    return d.split('-v', 1)[0]
+    return d if is_dv(d) else d.split('-v', 1)[0]
+
+
+DV = 'dv:'                                           # playlist item: a video only on the Portrait ('dv:<mp4 name>')
+
+
+def is_dv(d):
+    return isinstance(d, str) and d.startswith(DV)
 
 
 class App:
@@ -154,6 +161,7 @@ class App:
             items = sorted(self.items.values(), key=lambda i: i['added'], reverse=True)
             return {'items': items, 'device': dev and {k: v for k, v in dev.items() if k != 'entries'},
                     'job': self.job, 'queued': self.jobs.qsize(), 'log': self.log_lines[-80:],
+                    'syncDone': getattr(self, 'sync_done', None),
                     'calibs': sorted(os.path.splitext(f)[0] for f in os.listdir(os.path.join(LIB, 'calib'))),
                     'go': self.go_state()}
 
@@ -417,6 +425,8 @@ class App:
                     with self.lock:
                         self.items[arg].update(status='error', error=str(e))
                     self.save()
+                if kind == 'sync':
+                    self.sync_done = {'at': time.time(), 'ok': False, 'msg': 'Apply to the Portrait failed at %s: %s' % (time.strftime('%H:%M'), e)}
             finally:
                 self.set_job()
 
@@ -508,18 +518,28 @@ class App:
             p.write_playlist(wanted, self.device.get('entries', []))
         self.rescan(quiet=True)
         self.log('applied: %d in playlist, %d copied, %.1fs' % (len(wanted), len(plan['copy']), time.time() - t0))
+        self.sync_done = {'at': time.time(), 'ok': True, 'msg': 'Applied to the Portrait at %s: %d video(s) in its playlist, %d copied (%.0f s). You can unplug it.' % (
+            time.strftime('%H:%M'), len(wanted), len(plan['copy']), time.time() - t0)}
 
     # ---- videos already on the Portrait: thumbnails, and showing one live -------------------
+    def dev_frame_path(self, name):
+        """Where dev_frame caches a video's frame (None: not on the connected Portrait)."""
+        dev = self.device
+        if not dev or name not in dev['files'] or not name.endswith(device.SUFFIX):
+            return None
+        key = hashlib.sha1(('%s|%d' % (name, dev['files'][name])).encode()).hexdigest()[:16]
+        return os.path.join(LIB, 'devframes', dev['serial'], key + '.png')
+
     def dev_frame(self, name):
         """The native frame of a video on the connected Portrait (cached; the drive is only read).
         Studio's videos double each column (3072 coded for 1536), so pairs are averaged back."""
         import subprocess, numpy as np, holo
         from PIL import Image
         dev = self.device
-        if not dev or name not in dev['files'] or not name.endswith(device.SUFFIX):
+        out = self.dev_frame_path(name)
+        if not out:
             raise RuntimeError('not a video on the connected Portrait')
-        key = hashlib.sha1(('%s|%d' % (name, dev['files'][name])).encode()).hexdigest()[:16]
-        out = os.path.join(LIB, 'devframes', dev['serial'], key + '.png')
+        key = os.path.splitext(os.path.basename(out))[0]
         if os.path.exists(out):
             return out, key
         w, h = int(dev['calib']['screenW']), int(dev['calib']['screenH'])
@@ -573,6 +593,25 @@ class App:
             self.show.update(playing=False, dev=frame)
         self.go_display()
         self.log('showing %s from the Portrait (the slideshow is paused; step or play to go back)' % device.source_name(name))
+
+    def dv_live(self, d):
+        """Can the live window show this Portrait-only video? (its Portrait tethered + its drive connected)"""
+        return bool(self.go and self.device and self.go['serial'] == self.device['serial']
+                    and d[len(DV):] in self.device['files'])
+
+    def dv_thumb(self, d):
+        """Thumbnail of a Portrait-only playlist item; a copy by name is kept, so it shows unplugged too."""
+        import shutil
+        name = d[len(DV):]
+        keep = os.path.join(LIB, 'thumbs', 'dvn_%s.jpg' % hashlib.sha1(name.encode()).hexdigest()[:16])
+        if self.device and name in self.device['files']:
+            try:
+                th = self.dev_thumb(name)
+                if not os.path.exists(keep) or os.path.getmtime(th) > os.path.getmtime(keep):
+                    shutil.copyfile(th, keep)
+            except (OSError, RuntimeError):
+                pass
+        return keep if os.path.exists(keep) else None
 
     def delete_parked(self, name):
         p = self.portrait()
@@ -766,16 +805,80 @@ class App:
         self.go_queue_all()
         self.go_display()
 
+    def portrait_items(self, mp4s):
+        """Playlist items for Portrait videos, in order: the photo a video was made from on this PC (if it
+        still exists), else the video itself ('dv:<name>', on the Portrait only). No duplicates."""
+        serial = self.device and self.device['serial']
+        by = {}
+        with self.lock:
+            for it in sorted(self.items.values(), key=lambda i: i['serial'] != serial):   # this Portrait's first
+                by.setdefault(it['mp4'], it)
+        out = []
+        for m in mp4s or []:
+            it = by.get(m)
+            if it and os.path.exists(it['source']):
+                d = it['digest']
+                with self.lock:
+                    self.go_cfg['sources'][d] = it['source']
+            else:
+                d = DV + m
+            if d not in out:
+                out.append(d)
+        return out
+
+    def pl_from_portrait(self, mp4s, name):
+        """A new playlist from Portrait videos. Returns (playlist id, photos, Portrait-only videos)."""
+        digests = self.portrait_items(mp4s)
+        dvs = sum(1 for d in digests if is_dv(d))
+        pid = self.pl_new(name or 'From the Portrait')
+        with self.lock:
+            self.go_pl(pid)['items'] = digests
+        self.go_save()
+        self.log('"%s" from the Portrait: %d photo(s), %d video(s) kept as they are on the Portrait' % (name, len(digests) - dvs, dvs))
+        return pid, len(digests) - dvs, dvs
+
+    def pl_add_portrait(self, pid, mp4s):
+        """Append Portrait videos to a playlist (see portrait_items); returns a one-line summary."""
+        pl = self.go_pl(pid)
+        if not pl:
+            return 'No such playlist'
+        new = self.portrait_items(mp4s)
+        with self.lock:
+            add = [d for d in new if d not in pl['items']]
+            pl['items'].extend(add)
+        self.go_save()
+        if pl is self.go_pl():
+            for d in add:
+                self.go_queue(d)
+        dvs = sum(1 for d in add if is_dv(d))
+        msg = 'Added %d of %d to "%s"' % (len(add), len(new), pl['name'])
+        if dvs:
+            msg += ' (%d as Portrait-only videos)' % dvs
+        if len(new) > len(add):
+            msg += ' (%d already in it)' % (len(new) - len(add))
+        self.log(msg)
+        return msg
+
     def pl_to_portrait(self, pid):
         """Convert the playlist's photos for the Portrait; returns their video names in order."""
         p = self.go_pl(pid)
         serial = (self.device and self.device['serial']) or self.default_serial()
         if not p or not serial:
             return None, 'the Portrait\'s lens calibration is unknown: connect the Portrait once'
+        on_dev = set(self.device['files']) if self.device and self.device['serial'] == serial else set()
         mp4s = []
         for d in p['items']:
+            if is_dv(d):                             # already a video on the Portrait: as it is
+                mp4s.append(d[len(DV):])
+                continue
             src = self.go_cfg['sources'].get(d)
             if not src or not os.path.exists(src):
+                continue
+            with self.lock:                          # a video of this photo already on the Portrait (any settings): keep it
+                have = next((it['mp4'] for it in self.items.values()
+                             if it['digest'] == base_digest(d) and it['serial'] == serial and it['mp4'] in on_dev), None)
+            if have:
+                mp4s.append(have)
                 continue
             self.add_one(src, dict(DEFAULTS), serial)
             iid = self.item_id(d, serial, DEFAULTS)
@@ -805,7 +908,7 @@ class App:
         return os.path.join(LIB, 'frames', serial or 'none', '%s_%s.png' % (digest, key))
 
     def go_queue(self, digest, priority=1):
-        if not os.path.exists(self.go_frame(digest)):
+        if not is_dv(digest) and not os.path.exists(self.go_frame(digest)):
             self.go_seq += 1
             self.go_jobs.put((priority, self.go_seq, digest))
 
@@ -938,6 +1041,8 @@ class App:
         return msg
 
     def go_name(self, d, src):
+        if is_dv(d):
+            return device.source_name(d[len(DV):])
         n = os.path.basename(src or '')
         return n + ' (copy %s)' % d.split('-v', 1)[1] if d != base_digest(d) else n
 
@@ -972,7 +1077,7 @@ class App:
         active = pl is self.go_pl()
         cur = self.go_current()
         with self.lock:
-            pl['items'] = [d for d in dict.fromkeys(playlist) if d in self.go_cfg['sources']]
+            pl['items'] = [d for d in dict.fromkeys(playlist) if d in self.go_cfg['sources'] or is_dv(d)]
             if active and cur in pl['items']:
                 self.show['index'] = pl['items'].index(cur)
         self.go_save()
@@ -1132,6 +1237,19 @@ class App:
         if d is None:
             self.viewer.set_frame(np.zeros((8, 8, 3), np.uint8)); self.show['shown'] = None
             return
+        if is_dv(d):                                 # a Portrait-only video: its still, when the Portrait is live
+            try:
+                path = self.dev_frame(d[len(DV):])[0] if self.dv_live(d) else None
+            except (OSError, RuntimeError) as e:
+                self.log('could not show %s: %s' % (self.go_name(d, None), e)); path = None
+            if path and self.show['shown'] != path:
+                self.viewer.set_frame(np.asarray(Image.open(path).convert('RGB')))
+                self.show['shown'] = path
+                self.show['shownAt'] = time.strftime('%H:%M:%S')
+            if path:
+                self.go_remember()
+                self.go_motion()
+            return
         if self.show.get('compare') != d:
             self.show['compare'] = None
         path = self.go_frame_default(d) if self.show['compare'] else self.go_frame(d)
@@ -1156,10 +1274,13 @@ class App:
             return
         with self.lock:
             self.show['dev'] = None                  # back to the slideshow
-            if to == 'next':
-                self.show['index'] = (self.show['index'] + 1) % n
-            elif to == 'prev':
-                self.show['index'] = (self.show['index'] - 1) % n
+            if to in ('next', 'prev'):
+                step, items = (1 if to == 'next' else -1), self.go_list()
+                for _ in range(n):                   # stepping skips Portrait-only videos it can't show
+                    self.show['index'] = (self.show['index'] + step) % n
+                    d = items[self.show['index']]
+                    if not is_dv(d) or self.dv_live(d):
+                        break
             else:
                 self.show['index'] = int(to) % n
             self.show['changed'] = time.time()
@@ -1194,7 +1315,7 @@ class App:
         if mode == 'shuffle':
             random.shuffle(pl)
         elif mode == 'name':
-            pl.sort(key=lambda d: os.path.basename(src.get(d, '')).lower())
+            pl.sort(key=lambda d: self.go_name(d, src.get(d, '')).lower())
         elif mode == 'removefolder' and folder:
             f = os.path.normcase(os.path.normpath(folder))
             before = len(pl)
@@ -1338,6 +1459,13 @@ class App:
         serial = self.go_serial()
         pl = []
         for d in self.go_list():
+            if is_dv(d):
+                live = self.dv_live(d)
+                pl.append({'digest': d, 'dv': True, 'name': self.go_name(d, None), 'source': 'on the Portrait: ' + d[len(DV):],
+                           'status': 'ready' if live else 'portrait', 'copyOf': None, 'from': 'portrait', 'error': None,
+                           'settings': self.go_settings(d), 'custom': False, 'hasDepthFile': False, 'canDepth': False,
+                           'shown': live and bool(self.show['shown']) and self.show['shown'] == self.dev_frame_path(d[len(DV):])})
+                continue
             src = self.go_cfg['sources'].get(d, '')
             st = 'ready' if serial and os.path.exists(self.go_frame(d, serial)) else (
                 'rendering' if self.go_busy == d else 'error' if d in self.go_errors else 'queued')
@@ -1471,7 +1599,7 @@ class App:
         p = self.go_pl(pid)
         serial = self.go_serial()
         if not p or not serial:
-            msg = 'Pack: %s' % ('no such playlist' if not p else 'no Go known yet (plug it in once)')
+            msg = 'Pack: %s' % ('no such playlist' if not p else 'no Looking Glass known yet (plug it in once)')
             self.log(msg)
             self.pack_done = {'at': time.time(), 'msg': msg, 'path': None}
             return
@@ -1503,7 +1631,7 @@ class App:
             c = holo.load_calib(os.path.join(LIB, 'calib', serial + '.json'))
             pitch, _, _, _, w, h = holo.lens(c)
             lines = ['# Holodeck pack of "%s" (%s, %s %s). Edit interval / sway here if you like.' % (p['name'], time.strftime('%Y-%m-%d'), self.go_devname(serial), serial),
-                     'width=%d' % w, 'height=%d' % h, 'interval=%g' % self.go_cfg['interval'],
+                     'device=%s' % self.go_devname(serial), 'width=%d' % w, 'height=%d' % h, 'interval=%g' % self.go_cfg['interval'],
                      'pxPerCone=%.4f' % (w / pitch), 'sway=%s' % self.go_cfg.get('sway', 'off')]
             n = 0
             for d in items:
@@ -1524,11 +1652,14 @@ class App:
             with open(os.path.join(dest, 'Play with control panel.bat'), 'w', newline='') as f:
                 f.write(bat.format('-Panel'))
             with open(os.path.join(dest, 'README.txt'), 'w', encoding='utf-8', newline='\r\n') as f:
-                f.write(PACK_README % {'name': p['name'], 'n': n})
+                f.write(PACK_README % {'name': p['name'], 'n': n, 'dev': self.go_devname(serial)})
             msg = 'Pack ready: "%s", %d photo(s), %s, in %s%s' % (
                 p['name'], n, '%.1f GB' % (need / 1e9) if need > 1e9 else '%d MB' % (need / 1e6), dest, ('; %d skipped (no frame: %s)' % (len(missing), ', '.join(
                     os.path.basename(self.go_cfg['sources'][d]) for d in missing[:5]))) if missing else '')
             self.log(msg)
+            ndv = sum(1 for d in p['items'] if is_dv(d))
+            if ndv:
+                msg += '; %d Portrait-only video(s) left out (they play on the Portrait itself)' % ndv
             self.pack_done = {'at': time.time(), 'msg': msg + '. Start it with Play.bat there.', 'path': dest}
         except Exception as e:  # noqa: BLE001 - shown in the page log
             self.log('pack failed: %s' % e)
@@ -1592,26 +1723,26 @@ class App:
         return path
 
 
-PACK_README = '''Holo Go slideshow: "%(name)s" (%(n)d photos), made by Holodeck.
+PACK_README = '''Holo %(dev)s slideshow: "%(name)s" (%(n)d photos), made by Holodeck.
 
-Plays on a Looking Glass Go plugged into this PC as a display (tethered). Needs only Windows:
-no Python, no models, nothing to install. The photos are finished Go frames (slides\\), made for
-one Go unit's lens; on another Go they look wrong (make a pack from Holodeck for that one).
+Plays on a Looking Glass %(dev)s plugged into this PC as a display (tethered). Needs only Windows:
+no Python, no models, nothing to install. The photos are finished %(dev)s frames (slides\\), made for
+one %(dev)s unit's lens; on another %(dev)s they look wrong (make a pack from Holodeck for that one).
 
 Start:  Play.bat                     (the show alone, no other window)
         Play with control panel.bat  (plus a small panel on the main screen)
 The first start takes a few seconds. It continues where it was last closed (position.txt).
 
-The Go's own buttons work: Next, Play/Pause, Previous.
+The %(dev)s's own buttons work: Next, Play/Pause, Previous.
 
-Keys, from anywhere (no need to click the Go window):
+Keys, from anywhere (no need to click the show window):
   Ctrl+Alt+Right / Left   next / previous photo
   Ctrl+Alt+Space          pause / play
   Ctrl+Alt+Up / Down      faster / slower (less / more time per photo)
   Ctrl+Alt+S              sway: off / subtle / gentle / strong
   Ctrl+Alt+C              show / hide the control panel
   Ctrl+Alt+Q              close the show
-With the Go window focused, the same keys work without Ctrl+Alt (and Esc closes).
+With the show window focused, the same keys work without Ctrl+Alt (and Esc closes).
 The show also has a taskbar button (right-click > Close), and the control panel's X closes it.
 
 show.txt: time per photo (interval, seconds) and the starting sway; per-photo times after "slide=".
@@ -1733,6 +1864,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, f.read(), 'image/jpeg')
         if u.path == '/api/thumb' and 'd' in parse_qs(u.query):
             d = parse_qs(u.query)['d'][0]
+            if is_dv(d):
+                th = self.app.dv_thumb(d)
+                if not th:
+                    return self.send(404, {'error': 'connect the Portrait once to see this video'})
+                with open(th, 'rb') as f:
+                    return self.send(200, f.read(), 'image/jpeg')
             if d not in self.app.go_cfg['sources']:
                 return self.send(404, {'error': 'no such photo'})
             with open(self.app.thumb_digest(d), 'rb') as f:
@@ -1794,6 +1931,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, {'error': err})
         elif path == '/api/pl/activate':
             a.pl_activate(body.get('id'))
+        elif path == '/api/pl/addportrait':
+            return self.send(200, {'ok': True, 'msg': a.pl_add_portrait(body.get('pid'), body.get('mp4s'))})
+        elif path == '/api/pl/fromportrait':
+            pid, n, dvs = a.pl_from_portrait(body.get('mp4s'), body.get('name'))
+            return self.send(200, {'ok': True, 'id': pid, 'photos': n, 'videos': dvs})
         elif path == '/api/pl/toportrait':
             mp4s, err = a.pl_to_portrait(body.get('id'))
             return self.send(200, {'error': err} if err else {'ok': True, 'mp4s': mp4s})

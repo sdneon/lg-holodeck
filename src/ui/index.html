@@ -64,6 +64,9 @@ ol li.cur .n { color:var(--accent); font-weight:700; }
 #boostlist input[type=range] { width:110px; padding:0; }
 .cropbox.drawing { cursor:crosshair; outline:2px solid #ffd400; }
 ol li img.dmini { width:22px; height:30px; opacity:.9; }
+.thdv { position:relative; display:inline-flex; flex:none; }
+.thdv::after, .gt.dv::after { content:'💾'; position:absolute; right:1px; bottom:1px; font-size:10px; line-height:1; padding:1px; border-radius:3px; background:rgba(0,0,0,.6); pointer-events:none; }
+.gt.dv::after { right:8px; bottom:auto; top:8px; font-size:14px; padding:2px 3px; }
 .edhead { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:8px; }
 .edbody { display:flex; gap:12px; flex-wrap:wrap; }
 .pics { display:flex; gap:6px; }
@@ -188,15 +191,15 @@ details summary { cursor:pointer; color:var(--muted); margin-top:12px; }
 </header>
 <main>
   <div id="addmsg" class="addmsg" hidden></div>
-  <button class="paneshow" data-p="left" title="show the left pane again (Playlists / Live / Portrait)">▶<span>Playlists · Live · Portrait</span></button>
+  <button class="paneshow" data-p="left" title="show the left pane again (Playlists / Live)">▶<span>Playlists · Live</span></button>
   <div class="pane" id="left">
-  <nav class="tabs"><button data-tab="tPl">Playlists</button><button data-tab="tGo" title="the slideshow shown live on the connected Looking Glass (Go or Portrait)">Live</button><button data-tab="tPo">Portrait</button><button class="panehide" data-p="left" title="hide this pane: the right pane gets the full width">◀ Hide</button></nav>
+  <nav class="tabs"><button data-tab="tPl">Playlists</button><button data-tab="tGo" title="the slideshow shown live on the connected Looking Glass (Go or Portrait)">Live</button><button class="panehide" data-p="left" title="hide this pane: the right pane gets the full width">◀ Hide</button></nav>
   <section id="tPl" class="tab">
     <h2>Playlists <small>kept on this PC</small></h2>
     <details id="plhelp" class="help" open><summary>How to use</summary>
       <div class="steps">
         <div><b>1.</b> Click a playlist under "Your playlists" (or <b>+ New</b> to make one). Its photos are listed under "Photos in".</div>
-        <div><b>2.</b> Add photos from the right pane: <b>Add photos</b> (paste paths or Browse folder), or <b>Converted</b> → + Playlist.</div>
+        <div><b>2.</b> Add photos from the right pane: <b>Add photos</b> (paste paths or Browse folder), <b>Converted</b> → + Playlist, or <b>Portrait</b> (what is already on it).</div>
         <div><b>3.</b> Reorder with ↑ ↓ or drag; ✕ takes a photo out of the playlist (the file stays).</div>
         <div><b>4.</b> Play it: <b>▶ Play live</b> (tethered: the PC drives the Go or Portrait), or <b>Send to Portrait</b> (copied onto the Portrait, plays on its own).</div>
         <div class="muted">More in docs\usage.md.</div>
@@ -229,18 +232,6 @@ details summary { cursor:pointer; color:var(--muted); margin-top:12px; }
         <span title="blocked for now: the Go's own Blocks sync puts its old playlist back"><button disabled>Send to Go (blocked)</button></span>
       </div></div>
   </section>
-  <section id="tPo" class="tab">
-    <h2>Portrait playlist <small id="plcount"></small></h2>
-    <div class="muted small" style="margin-bottom:6px">STANDALONE: the videos and playlist stored on the Portrait. Edit, then Apply copies what's missing (sync with the Portrait's display off).</div>
-    <div id="plan" class="plan muted">No changes.</div>
-    <div class="row" style="margin-bottom:10px">
-      <button class="primary" id="apply" disabled title="copy the missing videos onto the Portrait and write this playlist to it (backed up first)">Apply to Portrait</button>
-      <button id="revert" disabled title="undo your edits: back to the playlist that is on the Portrait">Revert</button>
-      <button id="rescan" title="read the Portrait again (after plugging it in or changing it elsewhere)">Rescan</button>
-    </div>
-    <ol id="pl"></ol>
-    <details id="parkedBox"><summary>Parked on the Portrait (not in the playlist): <span id="parkedN">0</span></summary><ol id="parked"></ol></details>
-  </section>
   <section id="tGo" class="tab">
     <h2>Live: now playing <small id="gocount"></small></h2>
     <div class="muted small" style="margin-bottom:6px">TETHERED: the connected Looking Glass (Go or Portrait) shows the live playlist from this PC. Click a photo to show and adjust it.</div>
@@ -262,15 +253,10 @@ details summary { cursor:pointer; color:var(--muted); margin-top:12px; }
       <span class="muted">· keys: ← → step, Space play/pause</span>
     </div>
     <ol id="gopl" class="longlist"></ol>
-    <details id="godev" class="help" style="margin-top:12px"><summary>On the Go: what is stored on the device (read-only)</summary>
-      <div class="muted small" style="margin:6px 0">STANDALONE content: what the Go plays on its own, without this PC. Reading takes a few seconds; nothing on the Go is changed.</div>
-      <div class="row"><button id="godevread" title="read the Go's own playlists over USB (read-only: only its small playlist files are copied to a temp folder, then deleted)">Read the Go</button><span class="muted small" id="godevmsg"></span></div>
-      <div id="godevout"></div>
-    </details>
   </section>
   </div>
   <div class="pane" id="right">
-  <nav class="tabs"><button data-tab="tAdd">Add photos</button><button data-tab="tConv">Converted</button><button data-tab="tAdj">Adjust</button><button class="panehide" data-p="right" title="hide this pane: the left pane gets the full width">Hide ▶</button></nav>
+  <nav class="tabs"><button data-tab="tAdd">Add photos</button><button data-tab="tConv">Converted</button><button data-tab="tPo" title="the videos and playlist stored on the Portrait: add them to a playlist, apply a sent playlist">Portrait</button><button data-tab="tGd" title="what is stored on the Go itself (its own playlists, read-only)">Go</button><button data-tab="tAdj">Adjust</button><button class="panehide" data-p="right" title="hide this pane: the left pane gets the full width">Hide ▶</button></nav>
   <section id="tAdd" class="tab">
     <h2>Add photos</h2>
     <div class="muted" style="margin-bottom:6px">Paste photo or folder paths (in Explorer: Shift+right-click → Copy as path), one per line, then <b>Browse</b> to see them as thumbnails and pick the ones you want. RGB-D files work too.</div>
@@ -295,6 +281,30 @@ details summary { cursor:pointer; color:var(--muted); margin-top:12px; }
       <div class="muted small">Portrait videos made on this PC by "Send to Portrait" (copied onto the Portrait only when you Apply in its tab).</div>
       <div class="grid" id="lib"></div>
     </div>
+  </section>
+  <section id="tPo" class="tab">
+    <h2>Portrait <small id="plcount"></small></h2>
+    <div class="muted small" style="margin-bottom:6px">STANDALONE: the videos and playlist stored on the Portrait. Tick videos (here or under Parked) to add them to the open playlist (left); 💾 = no photo on this PC, the video goes back as it is. After <b>Send to Portrait</b>, check the order here, then Apply copies what's missing (sync with the Portrait's display off).</div>
+    <div class="row small" style="margin-bottom:8px">
+      <button class="primary" id="poadd" disabled title="add the ticked videos to the playlist open in the Playlists tab (as their photos when made on this PC, else as the videos themselves)">+ Add selected</button>
+      <button id="poaddall" title="add every video in the Portrait's playlist (as listed here) to the playlist open in the Playlists tab">Add all to playlist</button>
+      <button id="posel0" title="untick all">Clear</button>
+      <button id="potopl" title="a new playlist in the Playlists tab with these videos (as listed here, in this order); edit it there, then Send to Portrait">⧉ Copy as new playlist…</button>
+    </div>
+    <div id="plan" class="plan muted">No changes.</div>
+    <div class="row" style="margin-bottom:10px">
+      <button class="primary" id="apply" disabled title="copy the missing videos onto the Portrait and write this playlist to it (backed up first)">Apply to Portrait</button>
+      <button id="revert" disabled title="undo your edits: back to the playlist that is on the Portrait">Revert</button>
+      <button id="rescan" title="read the Portrait again (after plugging it in or changing it elsewhere)">Rescan</button>
+    </div>
+    <ol id="pl"></ol>
+    <details id="parkedBox"><summary>Parked on the Portrait (not in the playlist): <span id="parkedN">0</span></summary><ol id="parked"></ol></details>
+  </section>
+  <section id="tGd" class="tab">
+    <h2>Go: stored on the device <small class="muted">(read-only)</small></h2>
+    <div class="muted small" style="margin-bottom:6px">STANDALONE: what the Go plays on its own, without this PC. Reading takes a few seconds; nothing on the Go is changed.</div>
+    <div class="row" style="margin-bottom:10px"><button id="godevread" title="read the Go's own playlists over USB (read-only: only its small playlist files are copied to a temp folder, then deleted)">Read the Go</button><span class="muted small" id="godevmsg"></span></div>
+    <div id="godevout"></div>
   </section>
   <section id="tAdj" class="tab">
     <div id="adjnone" class="muted">Nothing to adjust: play a playlist live (Playlists tab), then click a photo in the Live tab. The photo on the Looking Glass is adjusted here.</div>
@@ -352,7 +362,7 @@ details summary { cursor:pointer; color:var(--muted); margin-top:12px; }
     </div>
   </section>
   </div>
-  <button class="paneshow" data-p="right" title="show the right pane again (Add photos / Converted / Adjust)">◀<span>Add photos · Converted · Adjust</span></button>
+  <button class="paneshow" data-p="right" title="show the right pane again (Add photos / Converted / Portrait / Go / Adjust)">◀<span>Add photos · Converted · Portrait · Go · Adjust</span></button>
   <section class="log">
     <details id="logbox"><summary><h2 style="display:inline">Activity</h2> <span class="muted small">(the app's detailed log, for troubleshooting)</span></summary>
     <pre id="log"></pre></details>
@@ -464,8 +474,33 @@ async function devShow(mp4) {
   const r = await post('/api/dev/show', { name: mp4 });
   addMsg(r.error || `Showing "${itemLabel(mp4).name}" on the Portrait (slideshow paused; ◀ ▶ or Play in the Live tab to go back)`);
 }
+const poSel = new Set();                          // ticked Portrait videos, to add to the open playlist
+const poBox = mp4 => `<input type="checkbox" class="posel" data-f="${esc(mp4)}" ${poSel.has(mp4) ? 'checked' : ''} title="tick to add it to the open playlist (+ Add selected above)">`;
+function poButtons() {
+  const p = selList(), name = p ? `"${p.name}"` : 'a playlist', all = draft ? draft.length : 0;
+  for (const f of [...poSel]) if (!S.device || !(f in S.device.files)) poSel.delete(f);
+  $('poadd').disabled = !poSel.size || !p; $('poadd').textContent = poSel.size ? `+ Add ${poSel.size} selected to ${name}` : '+ Add selected';
+  $('poaddall').disabled = !all || !p; $('poaddall').textContent = all ? `Add all ${all} to ${name}` : 'Add all to playlist';
+  $('posel0').disabled = !poSel.size; $('potopl').disabled = !all;
+}
+async function poAdd(mp4s) {
+  const p = selList(); if (!p || !mp4s.length) return;
+  const r = await post('/api/pl/addportrait', { pid: p.id, mp4s }); addMsg(r.msg || r.error);
+}
+$('poadd').onclick = () => {
+  const order = (draft || []).concat(Object.keys((S.device || {}).files || {}).filter(f => !(draft || []).includes(f)).sort());
+  poAdd(order.filter(f => poSel.has(f)).filter((f, i, a) => a.indexOf(f) === i)).then(() => { poSel.clear(); renderPlaylist(); });
+};
+$('poaddall').onclick = () => poAdd(draft || []);
+$('posel0').onclick = () => { poSel.clear(); renderPlaylist(); };
+for (const id of ['pl', 'parked']) $(id).addEventListener('change', e => {
+  const c = e.target.closest('.posel'); if (!c) return;
+  if (c.checked) poSel.add(c.dataset.f); else poSel.delete(c.dataset.f);
+  poButtons();
+});
 function renderPlaylist() {
   const d = S.device;
+  poButtons();
   if (!draft) { $('pl').innerHTML = '<li class="muted">Connect the Portrait to see its playlist.</li>'; $('apply').disabled = true; return; }
   dirty = JSON.stringify(draft) !== JSON.stringify(base);
   $('plcount').textContent = draft.length + ' items' + (dirty ? ' · edited' : '');
@@ -473,23 +508,28 @@ function renderPlaylist() {
     const { it, name } = itemLabel(mp4);
     const where = d && mp4 in d.files ? '' : (it ? (it.status === 'ready' ? ' <span class="chip dev">will copy</span>' : ' <span class="chip busy">converting</span>') : ' <span class="chip error">missing</span>');
     const onDev = d && mp4 in d.files;
-    return `<li draggable="true" data-i="${i}"><span class="n">${i + 1}</span>${it ? `<img loading="lazy" src="/api/thumb?id=${it.id}" alt="">` : onDev ? devImg(mp4) : '<span class="mini"></span>'}
+    return `<li draggable="true" data-i="${i}">${onDev ? poBox(mp4) : ''}<span class="n">${i + 1}</span>${it ? `<img loading="lazy" src="/api/thumb?id=${it.id}" alt="">` : onDev ? devImg(mp4) : '<span class="mini"></span>'}
       <span class="t" title="${esc(name)}">${esc(name)}${where}</span>${onDev ? showBtn() : ''}
       <button data-a="up" title="move up (earlier in the order; you can also drag the row)" ${i ? '' : 'disabled'}>↑</button><button data-a="down" title="move down (later in the order; you can also drag the row)" ${i < draft.length - 1 ? '' : 'disabled'}>↓</button><button data-a="out" title="Remove from the playlist (the video stays on the Portrait)">✕</button></li>`;
   }).join('');
   if ($('pl').dataset.html !== plHtml) { $('pl').innerHTML = plHtml; $('pl').dataset.html = plHtml; }
   const parked = d ? Object.keys(d.files).filter(f => !draft.includes(f)).sort() : [];
   $('parkedN').textContent = parked.length + (parked.length ? ' (' + MB(parked.reduce((s, f) => s + d.files[f], 0)) + ')' : '');
-  const pHtml = parked.map(f => `<li data-f="${esc(f)}">${devImg(f)}<span class="t">${esc(itemLabel(f).name)}</span><span class="muted">${MB(d.files[f])}</span>
-      ${showBtn()}<button data-a="in">+ Playlist</button><button data-a="del" title="Delete this video from the Portrait">Delete</button></li>`).join('');
+  const pHtml = parked.map(f => `<li data-f="${esc(f)}">${poBox(f)}${devImg(f)}<span class="t">${esc(itemLabel(f).name)}</span><span class="muted">${MB(d.files[f])}</span>
+      ${showBtn()}<button data-a="in" title="put it back in the Portrait's own playlist above (Apply writes it)">+ Portrait playlist</button><button data-a="del" title="Delete this video from the Portrait">Delete</button></li>`).join('');
   if ($('parked').dataset.html !== pHtml) { $('parked').innerHTML = pHtml; $('parked').dataset.html = pHtml; }
   $('revert').disabled = !dirty;
   schedulePlan();
 }
 
-let lastPlanKey = '';
+let lastPlanKey = '', syncSeen;                  // syncSeen: syncDone.at already announced (undefined = page just opened)
 function schedulePlan() {
-  const key = JSON.stringify(draft) + '|' + JSON.stringify(S.device && S.device.files) + '|' + S.items.map(i => i.status).join();
+  const sd = S.syncDone;
+  if (sd && syncSeen !== undefined && sd.at !== syncSeen) {      // a finished Apply: say so for a minute
+    addMsg(sd.msg); clearTimeout(addMsg.t); addMsg.t = setTimeout(() => { $('addmsg').hidden = true; }, 60000);
+  }
+  syncSeen = sd ? sd.at : null;
+  const key = JSON.stringify(draft) + '|' + JSON.stringify(S.device && S.device.files) + '|' + S.items.map(i => i.status).join() + '|' + (sd && sd.at);
   if (key === lastPlanKey) return; lastPlanKey = key;
   clearTimeout(planTimer);
   planTimer = setTimeout(async () => {
@@ -503,6 +543,8 @@ function schedulePlan() {
     if (p.waiting.length) msg += ` Waiting for ${p.waiting.length} conversion(s).`;
     if (p.missing.length) { msg += ` ${p.missing.length} item(s) are neither on the Portrait nor in the library.`; el.classList.add('bad'); }
     if (!p.fits) { msg += ` Not enough space (${MB(p.free)} free): delete parked videos first.`; el.classList.add('bad'); }
+    const sd = S.syncDone;                       // the last Apply's result stays here for 10 minutes
+    if (sd && Date.now() / 1000 - sd.at < 600) { msg = (sd.ok ? '✓ ' : '⚠ ') + sd.msg + (parts.length ? ' Now: ' : ' ') + msg; if (!sd.ok) el.classList.add('bad'); }
     el.textContent = msg;
     $('apply').disabled = !parts.length || p.waiting.length || p.missing.length || !p.fits || !!(S.job && S.job.kind === 'sync');
   }, 250);
@@ -569,13 +611,18 @@ function showTab(pane, id) {
   if (id === 'tAdj' && S) renderEditor();      // the crop frame needs the photo's on-screen size
 }
 for (const n of document.querySelectorAll('.tabs')) n.onclick = e => { const b = e.target.closest('button'); if (b && b.dataset.tab) showTab(n.parentElement.id, b.dataset.tab); };
-showTab('left', lsGet('tab_left') || 'tPl');
-showTab('right', lsGet('tab_right') || 'tAdd');
+const tabIn = (pane, id, dflt) => id && document.querySelector(`#${pane} > #${id}.tab`) ? id : dflt;   // a remembered tab may have moved panes
+showTab('left', tabIn('left', lsGet('tab_left'), 'tPl'));
+showTab('right', tabIn('right', lsGet('tab_right'), 'tAdd'));
 
 // ---- playlists (kept on this PC; the active one plays on the Go) ----
 if (lsGet('plhelp') === '0') $('plhelp').open = false;
 $('plhelp').ontoggle = () => lsSet('plhelp', $('plhelp').open ? '1' : '0');
 let selPl = lsGet('selPl');
+const isDv = d => d.startsWith('dv:');           // a playlist item that is a video stored on the Portrait (no photo here)
+const thumbUrl = d => '/api/thumb?d=' + encodeURIComponent(d);
+const DVTIP = 'stored on the Portrait: a video with no photo on this PC; it goes back onto the Portrait as it is';
+const rowThumb = d => isDv(d) ? `<span class="thdv" title="${DVTIP}"><img loading="lazy" src="${thumbUrl(d)}" alt=""></span>` : `<img loading="lazy" src="${thumbUrl(d)}" alt="">`;
 function selList() { return S && S.go ? S.go.lists.find(p => p.id === selPl) : undefined; }
 function selDigests() { const p = S && S.go && selList(); return new Set(p ? p.items : []); }
 function renderPlaylists() {
@@ -610,7 +657,7 @@ function renderPlaylists() {
   $('plplaygo').disabled = playing; $('plplaygo').textContent = playing ? `▶ Playing live on the ${g.devName || 'Go'}` : '▶ Play live';
   $('pldel').disabled = g.lists.length < 2;
   const cur = isAct && g.index !== null ? g.playlist[g.index] : null;
-  const iHtml = p.items.length ? p.items.map((d, i) => `<li draggable="true" data-i="${i}" class="${cur && cur.digest === d ? 'cur' : ''}"><span class="n">${i + 1}</span><img loading="lazy" src="/api/thumb?d=${d}" alt="">
+  const iHtml = p.items.length ? p.items.map((d, i) => `<li draggable="true" data-i="${i}" class="${cur && cur.digest === d ? 'cur' : ''}"><span class="n">${i + 1}</span>${rowThumb(d)}
       <span class="t" title="${isAct ? 'click to show it live and adjust it' : 'play this playlist live to show or adjust it'}">${esc(g.names[d] || d)}</span>
       <button data-a="up" title="move up (earlier in the order; you can also drag the row)" ${i ? '' : 'disabled'}>↑</button><button data-a="down" title="move down (later in the order; you can also drag the row)" ${i < p.items.length - 1 ? '' : 'disabled'}>↓</button><button data-a="out" title="remove from this playlist (the photo file is not touched)">✕</button></li>`).join('')
     : '<li class="muted">Empty: add photos in the right pane (Add photos, or + Playlist under Converted).</li>';
@@ -668,7 +715,7 @@ $('pltopo').onclick = async () => {
   if (!confirm(`Convert the ${p.items.length} photos of "${p.name}" to Portrait videos (on this PC), and put them in the Portrait tab as its new playlist draft?\n\nNothing is copied onto the Portrait until you press Apply there. Videos already on the Portrait that aren't in this playlist stay on it, parked (not deleted).`)) return;
   const r = await post('/api/pl/toportrait', { id: p.id });
   if (r.error) { addMsg(r.error); return; }
-  if (draft) { draft = r.mp4s.slice(); render(); showTab('left', 'tPo'); addMsg(`"${p.name}" is now the Portrait's playlist draft (${r.mp4s.length} videos, converting the missing ones). Check it, then press Apply.`); }
+  if (draft) { draft = r.mp4s.slice(); render(); showTab('right', 'tPo'); addMsg(`"${p.name}" is now the Portrait's playlist draft (${r.mp4s.length} videos, converting the missing ones). Check it, then press Apply.`); }
   else addMsg(`Converting ${r.mp4s.length} photos for the Portrait. Connect the Portrait, then press Send to Portrait again to make it the playlist.`);
 };
 $('plitems').onclick = e => {
@@ -709,10 +756,11 @@ function renderGo() {
   $('gocache').textContent = `· frames cache ${(g.cacheUsedMB / 1000).toFixed(1)} GB`;
   const html = pl.length ? pl.map((p, i) => {
     const STAT = { queued: ['⏳', 'Waiting: its picture for the Looking Glass will be made soon (in the background, a few seconds each)'],
-                   rendering: ['⚙', 'Making its picture for the Looking Glass right now'] };
+                   rendering: ['⚙', 'Making its picture for the Looking Glass right now'],
+                   portrait: ['Portrait only', 'a video stored on the Portrait: shown live only with that Portrait tethered (HDMI + USB); stepping skips it otherwise'] };
     const sv = STAT[p.status] || [p.status, ''];
     const st = (p.from === 'quilt' ? ' <span class="chip" title="made from a Looking Glass quilt">quilt</span>' : '') + (p.status === 'ready' ? '' : p.status === 'error' ? ` <span class="chip error" title="Error: ${esc(p.error || '')}">⚠</span>` : ` <span class="chip busy" title="${sv[1]}">${sv[0]}</span>`);
-    return `<li draggable="true" data-i="${i}" class="${i === g.index ? 'cur' : ''}"><span class="n">${i + 1}</span><img loading="lazy" src="/api/thumb?d=${p.digest}" alt=""><img class="dmini" loading="lazy" src="/api/depththumb?d=${p.digest}" alt="" title="depth (white = near)" onerror="this.style.visibility='hidden'">
+    return `<li draggable="true" data-i="${i}" class="${i === g.index ? 'cur' : ''}"><span class="n">${i + 1}</span>${rowThumb(p.digest)}${p.dv ? '' : `<img class="dmini" loading="lazy" src="/api/depththumb?d=${encodeURIComponent(p.digest)}" alt="" title="depth (white = near)" onerror="this.style.visibility='hidden'">`}
       <span class="t" title="${esc(p.name)}\n${esc(p.source)}\n(click to show)">${esc(p.name)}</span>${st ? `<span class="st">${st}</span>` : ''}
       <button data-a="copy" title="copy the file name">⧉</button><button data-a="up" title="move up (earlier in the order; you can also drag the row)" ${i ? '' : 'disabled'}>↑</button><button data-a="down" title="move down (later in the order; you can also drag the row)" ${i < pl.length - 1 ? '' : 'disabled'}>↓</button><button data-a="out" title="Remove from the slideshow">✕</button></li>`;
   }).join('') : '<li class="muted">This playlist is empty: add photos to it, or play another one (Playlists tab).</li>';
@@ -722,6 +770,7 @@ function renderGo() {
 
 // ---- live editor for the photo shown live ----
 const LG = () => (S && S.go && S.go.devName) || 'Looking Glass';   // the tethered device's name
+const ADJNONE = $('adjnone').textContent;
 let edDigest = null, edPending = 0, edTimer = null, edView = 'photo', crop = [0.5, 0.5, 1];
 const SL = [['sDepth', 'vDepth', 'depthiness'], ['sSoft', 'vSoft', 'soften'], ['sFocus', 'vFocus', 'focus'], ['sPop', 'vPop', 'pop'], ['sBokeh', 'vBokeh', 'bokeh']];
 let lastRaw = null, depthShown = '', depthTimer = null;
@@ -778,7 +827,7 @@ $('edboost').onclick = () => {
   $('edboost').textContent = boostMode ? 'Drag a box on the photo… (click here to cancel)' : '＋ Boost depth in a region';
   $('photocap').textContent = boostMode ? 'Drag a box around the subject' : 'Photo: drag frame to crop · click = focus';
 };
-function edSrc() { return '/api/thumb?d=' + edDigest; }
+function edSrc() { return thumbUrl(edDigest); }
 function showDepth(ready) {   // the depth preview, with the cut-off applied (red = clipped)
   const url = '/api/depththumb?d=' + edDigest + '&near=' + (+$('sCut').value / 255).toFixed(3) + ($('edInv').checked ? '&inv=1' : '') + (ready === false ? '&w=1' : '');
   if (url !== depthShown) { depthShown = url; $('eddepth').src = url; }
@@ -795,8 +844,10 @@ function drawCrop() {
 }
 function renderEditor() {
   const g = S.go, cur = g.index !== null ? g.playlist[g.index] : null;
-  $('goed').hidden = !cur; $('adjnone').hidden = !!cur;
-  if (!cur) return;
+  const edOff = !cur || cur.dv;
+  $('goed').hidden = edOff; $('adjnone').hidden = !edOff;
+  $('adjnone').textContent = cur && cur.dv ? `"${cur.name}" is a video stored on the Portrait (no photo on this PC): nothing to adjust here. It plays as it is.` : ADJNONE;
+  if (edOff) return;
   $('edDur').placeholder = g.interval;
   if (document.activeElement !== $('edDur')) $('edDur').value = g.durations[cur.digest] || '';
   if (document.activeElement !== $('edSway')) $('edSway').value = (g.sways || {})[cur.digest] || '';
@@ -1104,7 +1155,8 @@ function makeGallery(root, opts) {
   box.addEventListener('pointerdown', e => {
     if (e.button) return;
     box.focus({ preventScroll: true });
-    const dir = e.target.closest('.dir'); if (dir) { opts.onDir && opts.onDir(dir.dataset.dir); return; }
+    const dir = e.target.closest('.dir');
+    if (dir) { const [x, y] = pos(e); down = { dir: dir.dataset.dir, x, y, moved: false, mode: null }; return; }   // opens on release, not while scrolling
     const t = e.target.closest('.gt[data-k]'), k = t ? +t.dataset.k : -1;
     if (e.target.closest('.chk') && t) {         // touch-friendly: toggle one, keep the rest
       const key = G.items[k].key; G.sel.has(key) ? G.sel.delete(key) : G.sel.add(key); G.anchor = k; refreshSel(); e.preventDefault(); return;
@@ -1114,6 +1166,7 @@ function makeGallery(root, opts) {
              mode: e.pointerType === 'touch' ? null : k >= 0 && opts.onReorder ? 'drag' : 'lasso' };
   });
   box.addEventListener('pointermove', e => {
+    if (down && down.dir) { const [x, y] = pos(e); if (Math.abs(x - down.x) + Math.abs(y - down.y) >= 8) down.moved = true; return; }
     if (!down || !down.mode) return;
     const [x, y] = pos(e);
     if (!down.moved && Math.abs(x - down.x) + Math.abs(y - down.y) < 8) return;
@@ -1145,6 +1198,7 @@ function makeGallery(root, opts) {
   const up = () => {
     clearInterval(scrollT);
     const d = down; down = null; if (!d) return;
+    if (d.dir) { if (!d.moved && opts.onDir) opts.onDir(d.dir); return; }
     if (d.band) d.band.remove();
     if (mark) { mark.remove(); mark = null; box.classList.remove('dragging'); }
     if (d.moved) {
@@ -1240,8 +1294,8 @@ const plG = makeGallery($('plgal'), {
 function renderPlGallery() {
   const p = selList(); if (!p || $('plgal').hidden) return;
   const g = S.go, isAct = p.id === g.active, cur = isAct && g.index !== null && g.playlist[g.index] ? g.playlist[g.index].digest : null;
-  plG.set(p.items.map((d, i) => ({ key: d, name: g.names[d] || d, thumb: '/api/thumb?d=' + d, cls: d === cur ? 'cur' : '',
-    title: (g.names[d] || d) + '\ndrag to move (with the other selected photos)' + (isAct ? '; double-click: show live and adjust' : ''),
+  plG.set(p.items.map((d, i) => ({ key: d, name: g.names[d] || d, thumb: thumbUrl(d), cls: (d === cur ? 'cur' : '') + (isDv(d) ? ' dv' : ''),
+    title: (g.names[d] || d) + (isDv(d) ? '\n' + DVTIP : '') + '\ndrag to move (with the other selected photos)' + (isAct ? '; double-click: show live and adjust' : ''),
     badges: `<span class="chip">${i + 1}</span>` + (d.includes('-v') ? `<span class="chip dev" title="virtual copy ${d.split('-v')[1]}: same file, its own settings">⧉${d.split('-v')[1]}</span>` : '') + (d === cur ? '<span class="chip ready" title="shown live now">▶ now</span>' : '') +
             (g.durations[d] ? `<span class="chip dev" title="its own display time (set in Adjust)">${g.durations[d]} s</span>` : '') +
             ((g.sways || {})[d] ? `<span class="chip dev" title="its own sway: ${g.sways[d]} (set in Adjust)">${g.sways[d] === 'off' ? '⏸' : g.sways[d] === 'strong' ? '〰〰' : g.sways[d] === 'subtle' ? '∿' : '〰'}</span>` : '') })),
@@ -1325,6 +1379,15 @@ $('gopl').addEventListener('drop', e => {
 $('apply').onclick = async () => { $('apply').disabled = true; await post('/api/apply', { playlist: draft }); base = draft.slice(); dirty = false; };
 $('revert').onclick = () => { draft = base.slice(); dirty = false; render(); };
 $('rescan').onclick = () => post('/api/rescan');
+$('potopl').onclick = async () => {
+  if (!draft || !draft.length) { addMsg('The Portrait playlist is empty (or no Portrait is connected): nothing to copy.'); return; }
+  const name = prompt(`Name of the new playlist (in the Playlists tab), made from the ${draft.length} video(s) listed here:`, 'Portrait ' + new Date().toISOString().slice(0, 10));
+  if (!name) return;
+  const r = await post('/api/pl/fromportrait', { mp4s: draft, name });
+  if (r.error) { addMsg(r.error); return; }
+  selPl = r.id; lsSet('selPl', selPl); showTab('left', 'tPl'); setHidden('left', false);
+  addMsg(`Playlist "${name}" created: ${r.photos} photo(s)` + (r.videos ? ` + ${r.videos} video(s) kept as they are on the Portrait (💾: no photo on this PC)` : '') + '. Add photos or reorder it, then Send to Portrait.');
+};
 poll();
 </script>
 </body>

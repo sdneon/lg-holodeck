@@ -1,10 +1,10 @@
-# Holo Go player: plays a packed Holodeck slideshow full-screen on a Looking Glass Go plugged in
-# as a display. Needs only Windows (PowerShell 5.1 + .NET Framework): no Python, no models.
+# Holo player: plays a packed Holodeck slideshow full-screen on a Looking Glass (Go or Portrait, per
+# show.txt) plugged in as a display. Needs only Windows (PowerShell 5.1 + .NET Framework): no Python, no models.
 #   Play.bat                    the show, no other window
 #   Play.bat -Panel             also a small control panel on the main screen
-# The Go's own buttons work too (Next / Play-Pause / Previous).
+# The device's own buttons work too (Next / Play-Pause / Previous).
 # Keys from anywhere (global): Ctrl+Alt + Right/Left next/previous, Space pause/play, Up/Down faster/slower,
-#   S sway off/subtle/gentle/strong, C control panel, Q quit. With the Go window focused: the same without Ctrl+Alt, Esc quits.
+#   S sway off/subtle/gentle/strong, C control panel, Q quit. With the show window focused: the same without Ctrl+Alt, Esc quits.
 param([switch]$Panel)
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -48,6 +48,7 @@ public class Show : Form {
     }
     const uint MOD_ALT = 1, MOD_CONTROL = 2, MOD_NOREPEAT = 0x4000;
 
+    internal string Dev = "Go";        // show.txt device= (Go | Portrait); older packs have none
     string dir; int W, H; double interval = 10, speed = 1, pxPerCone = 6;
     List<string> files = new List<string>(); List<double> secs = new List<double>();
     int index; bool playing = true; DateTime shownAt = DateTime.Now;
@@ -100,6 +101,7 @@ public class Show : Form {
             string k = line.Substring(0, eq), v = line.Substring(eq + 1);
             var inv = System.Globalization.CultureInfo.InvariantCulture;
             if (k == "width") W = int.Parse(v); else if (k == "height") H = int.Parse(v);
+            else if (k == "device" && v.Trim().Length > 0) Dev = v.Trim();
             else if (k == "interval") interval = double.Parse(v, inv);
             else if (k == "pxPerCone") pxPerCone = double.Parse(v, inv);
             else if (k == "sway") sway = Math.Max(0, Array.IndexOf(swayNames, v));
@@ -111,13 +113,13 @@ public class Show : Form {
         if (test) go = Screen.PrimaryScreen;
         if (go == null || files.Count == 0) {
             MessageBox.Show(files.Count == 0 ? "This pack has no photos." :
-                "No " + w + "x" + h + " display found.\n\nPlug in the Looking Glass Go and switch it on (it must show up as a second display), then start Play.bat again.",
-                "Holo Go player", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                "No " + w + "x" + h + " display found.\n\nPlug in the Looking Glass " + Dev + " and switch it on (it must show up as a second display), then start Play.bat again.",
+                "Holo " + Dev + " player", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
         W = w; H = h;
         try { int i; if (int.TryParse(File.ReadAllText(Path.Combine(dir, "position.txt")).Trim(), out i)) index = ((i % files.Count) + files.Count) % files.Count; } catch (Exception) { }
-        Text = "Holo Go player"; FormBorderStyle = FormBorderStyle.None; StartPosition = FormStartPosition.Manual;
+        Text = "Holo " + Dev + " player"; FormBorderStyle = FormBorderStyle.None; StartPosition = FormStartPosition.Manual;
         Bounds = test ? new Rectangle(go.WorkingArea.X + 40, go.WorkingArea.Y + 40, 360, 640) : go.Bounds;
         TopMost = !test; ShowInTaskbar = true; BackColor = Color.Black; KeyPreview = true;
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.Opaque, true);
@@ -274,7 +276,7 @@ public class Show : Form {
 public class Ctl : Form {
     Show show; Label status; internal bool hiding;
     public Ctl(Show s) {
-        show = s; Text = "Holo Go player"; TopMost = true; FormBorderStyle = FormBorderStyle.FixedToolWindow;
+        show = s; Text = "Holo " + s.Dev + " player"; TopMost = true; FormBorderStyle = FormBorderStyle.FixedToolWindow;
         StartPosition = FormStartPosition.Manual; var wa = Screen.PrimaryScreen.WorkingArea;
         Font = new Font("Segoe UI", 10); AutoScaleMode = AutoScaleMode.Dpi;
         var flow = new FlowLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(8), AutoSize = true };
@@ -302,4 +304,4 @@ public class Ctl : Form {
 }
 }
 '@
-try { [HoloGo.Show]::Run($here, $Panel.IsPresent) } catch { Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.MessageBox]::Show($_.Exception.ToString(), 'Holo Go player') | Out-Null }
+try { [HoloGo.Show]::Run($here, $Panel.IsPresent) } catch { Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.MessageBox]::Show($_.Exception.ToString(), 'Holo player') | Out-Null }
