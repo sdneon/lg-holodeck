@@ -41,16 +41,17 @@ Two panes with tabs. **Left:** *Playlists* (named lists kept on this PC), *Live*
 
 ### Adjust (the photo shown live)
 
-Changes show on the Looking Glass a few seconds later (or press *Apply* if automatic updates are off). *Compare with default* toggles between your edit and the defaults. *Reset all to defaults* undoes everything for this photo. Defaults differ per device: depth 0.12 on the Go, 0.2 on the Portrait.
+Changes show on the Looking Glass a few seconds later (or press *Apply* if automatic updates are off). *Compare with default* toggles between your edit and the defaults (no effects: a loop stops while comparing). Next to it: *Reset crop*, *Reset all but crop* (keeps the crop) and *Reset all*; both resets keep the photo's effects (sway, loop) and display time. Defaults differ per device: depth 0.12 on the Go, 0.2 on the Portrait.
 
 - **Depth**, **Edge softening**: how strong the 3D effect is, and how soft the depth edges are.
 - **Still point (focus):** the depth that stays put while the rest moves with your viewing angle. Click the photo to set it there.
 - **Background blur (refocus):** blurs everything by its distance in depth from *Sharp at*. With **🔗 Sharp at = still point** ticked, a click on the photo sets both. Untick it to set them separately (*Click on photo sets* chooses which a click sets); ticking it again snaps them together.
 - **＋ Boost depth in a region:** drag a box around a subject that looks flat; the depth model runs again on just that area.
-- **Crop:** drag the frame on the photo; **Crop zoom** enlarges. **Fit to the screen:** *Crop to fill* (default) or *Stretch to fit* (the whole photo, squeezed into the tall screen).
+- **Crop:** drag the frame on the photo; **Crop zoom** enlarges; or **Shift+drag** a rectangle on the photo to crop to it (the frame keeps the screen's shape, so it covers at least the rectangle). **Fit to the screen:** *Crop to fill* (default) or *Stretch to fit* (the whole photo, squeezed into the tall screen).
 - **Invert depth:** for depth files from tools that store near = dark (the hologram looks inside out).
 - **Advanced:** *Foreground cut-off* (Shift+click a spot to cut there) and *Subject pop*.
-- **Show for N s:** this photo's own display time. **Sway:** this photo's own sway (see below).
+- **Show for N s:** this photo's own display time.
+- **Effects (plug-ins):** **Sway** (this photo's own sway, see below) and **Loop effect** (see *Loop effects*). A playing loop replaces sway.
 - **⧉ Virtual copy:** the photo appears again right after itself in the playlist with its own settings, e.g. one landscape photo shown as several crops. The file isn't copied.
 - **Made from:** which input is used (RGB-D file, photo + depth file, Samsung depth, our depth model, quilt), with buttons to switch.
 - **Export this as RGB-D…:** writes the photo and its adjusted depth as `<name>_rgbd.jpg` / `<name>_depth.jpg`.
@@ -58,6 +59,10 @@ Changes show on the Looking Glass a few seconds later (or press *Apply* if autom
 ### Sway
 
 Live tab → *Sway* (next to the play buttons): Off / Subtle / Gentle / Strong. Every photo slowly swings left and right on the Looking Glass, as if you moved your head (a 5 s cycle). It moves the finished picture by a pixel or two, so it costs no rendering. Adjust → *Sway* gives one photo its own setting; *Slideshow's (Live tab)* there follows the Live tab's choice. Strong is the most the viewing angle allows without the picture jumping.
+
+### Loop effects
+
+Adjust → *Loop effect*: a short loop made once for this photo, in the background, then played on the Looking Glass instead of the still picture. **Breathing zoom**: the scene slowly comes closer and goes back, near things more than far ones (set the zoom, the length of one breath and the number of frames). Choose one, set it, press **Make loop**; the still shows until the loop is ready (about 3–5 s per frame on a laptop). In the Live list, 🔁 shows its state. *Send to Portrait* turns a photo with a loop effect into a looping video. Packs leave loops out (they show the still). More effects can be added as files in `src\effects\` (see the README there).
 
 ### Samsung Portrait / Live Focus photos
 

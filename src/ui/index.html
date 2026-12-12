@@ -64,6 +64,7 @@ ol li.cur .n { color:var(--accent); font-weight:700; }
 #boostlist input[type=range] { width:110px; padding:0; }
 .cropbox.drawing { cursor:crosshair; outline:2px solid #ffd400; }
 ol li img.dmini { width:22px; height:30px; opacity:.9; }
+.loopfx { border:1px solid var(--chip); border-radius:6px; padding:6px 8px; margin-bottom:8px; }
 .thdv { position:relative; display:inline-flex; flex:none; }
 .thdv::after, .gt.dv::after { content:'💾'; position:absolute; right:1px; bottom:1px; font-size:10px; line-height:1; padding:1px; border-radius:3px; background:rgba(0,0,0,.6); pointer-events:none; }
 .gt.dv::after { right:8px; bottom:auto; top:8px; font-size:14px; padding:2px 3px; }
@@ -78,6 +79,7 @@ ol li img.dmini { width:22px; height:30px; opacity:.9; }
 .edmore { grid-column:1/-1; display:flex; flex-wrap:wrap; gap:6px 18px; align-items:flex-start; }
 .edmore > label, .edmore > details { flex:1 1 240px; }
 .edmore > .row, .edmore > .muted { flex-basis:100%; }
+.edmore > details, .edmore > .loopfx { flex:1 1 100%; }   /* Advanced, then Effects: each the full width */
 .sliders output, .edmore output { color:var(--muted); font-variant-numeric:tabular-nums; }
 .small { font-size:12px; }
 .addmsg { margin-top:8px; padding:6px 10px; border-radius:6px; background:var(--chip); border-left:3px solid var(--accent); }
@@ -100,7 +102,15 @@ ol li img.dmini { width:22px; height:30px; opacity:.9; }
 /* dual pane: left = playlists and devices, right = sources and the editor; each pane has tabs */
 main { grid-template-columns:minmax(340px,0.8fr) minmax(0,1.5fr); align-items:start; }
 @media (max-width:1100px) { main { grid-template-columns:1fr; } }
-#addmsg { grid-column:1/-1; margin:0; }
+#addmsg { position:fixed; top:10px; left:50%; transform:translateX(-50%); z-index:60; margin:0; max-width:min(860px, 92vw);
+  box-shadow:0 4px 18px rgba(0,0,0,.45); cursor:pointer; }       /* floats: never pushes the page down; click to close */
+#addmsg.flash, .bubble.flash { animation:msgflash 1.6s ease-out; }
+.bubble { position:absolute; z-index:70; max-width:340px; padding:7px 10px; border-radius:8px; background:var(--chip);
+  border:1px solid var(--warn); box-shadow:0 4px 14px rgba(0,0,0,.5); font-size:13px; cursor:pointer; }
+.bubble::before { content:''; position:absolute; top:-7px; left:var(--tip, 16px); width:12px; height:12px; background:inherit;
+  border-left:1px solid var(--warn); border-top:1px solid var(--warn); transform:rotate(45deg); }
+.bubble[hidden] { display:none; }
+@keyframes msgflash { 0%, 30% { background:#ffd400; color:#000; } 100% { background:var(--chip); } }
 .pane { min-width:0; }
 .tabs { display:flex; gap:4px; flex-wrap:wrap; }
 .tabs button { border-radius:8px 8px 0 0; border-bottom:none; padding:6px 16px; font-weight:600; color:var(--muted); }
@@ -176,6 +186,7 @@ body.galmax { overflow:hidden; }
 .edpics .pics2 figure { width:clamp(150px, 15vw, 340px); }
 .sliders { max-width:440px; }
 #edcmp { font-size:14px; padding:6px 12px; }
+.btncol { display:flex; flex-direction:column; align-items:flex-start; gap:4px; margin-top:6px; }
 #edcmp.on { background:var(--warn); color:#000; border-color:var(--warn); font-weight:700; }
 @media (max-width:700px) { .edbody { grid-template-columns:1fr; } .edpics .pics2 figure { width:150px; } }
 .log pre { margin:0; max-height:220px; overflow:auto; font:12px/1.45 ui-monospace, Consolas, monospace; color:var(--muted); white-space:pre-wrap; }
@@ -315,18 +326,24 @@ details summary { cursor:pointer; color:var(--muted); margin-top:12px; }
         <label class="small"><input type="checkbox" id="autoupd" checked> Update the Looking Glass automatically</label>
         <button class="primary" id="edapply" hidden>Apply</button>
         <label class="small" title="how long this photo stays on the Looking Glass while the slideshow plays; empty = the slideshow's time (Live tab)">Show for <input id="edDur" type="number" min="2" step="1" style="width:64px"> s</label>
-        <label class="small" title="alive: this photo slowly swings left and right on the Looking Glass; 'Slideshow's' follows the Sway choice in the Live tab, next to the play buttons">Sway <select id="edSway"><option value="">Slideshow's (Live tab)</option><option value="off">Off</option><option value="subtle">Subtle</option><option value="gentle">Gentle</option><option value="strong">Strong</option></select></label>
         <button id="edvcopy" title="adds this photo again right after it in the playlist, with its own crop, depth, time and sway (starts as a copy of these settings). The file is not copied. Remove a copy like any playlist photo.">⧉ Virtual copy</button>
       </div>
       <div class="edbody">
         <div class="edpics">
         <div class="pics2">
           <figure><div class="cropbox" id="cropbox" title="drag the frame to choose what the Looking Glass shows; click (without dragging) on the subject to keep it still">
-            <img id="edphoto" alt="" draggable="false"><div class="cropwin" id="cropwin"></div>
-          </div><figcaption id="photocap">Photo: drag frame to crop · click = focus</figcaption></figure>
-          <figure><img id="eddepth" alt="" class="depthimg"><figcaption>Depth: white = near · <span style="color:#e44">red = cut off</span></figcaption></figure>
+            <img id="edphoto" alt="" draggable="false"><div class="cropwin" id="cropwin"></div><div class="band" id="cropband" hidden></div>
+          </div><figcaption id="photocap">Photo: drag frame to crop · Shift+drag = new crop · click = focus</figcaption></figure>
+          <figure><img id="eddepth" alt="" class="depthimg"><figcaption>Depth: white = near · <span style="color:#e44">red = cut off</span></figcaption>
+            <label class="small" title="for depth maps made by tools that store near = dark (the hologram looks inside out: the background pops forward). Samsung Portrait photos are already handled."><input type="checkbox" id="edInv"> Invert depth</label></figure>
         </div>
-        <div class="row"><button id="edcmp" title="click: the Looking Glass shows this photo with default settings; click again: back to your edit">Compare with default</button></div>
+        <div class="btncol">
+          <label class="small" title="Crop: fill the Looking Glass's tall screen by cutting off the sides. Stretch: show the whole photo (or the zoomed frame) squeezed into the screen's shape">Fit to the screen
+            <select id="edFit"><option value="crop">Crop to fill</option><option value="stretch">Stretch to fit (whole photo)</option></select></label>
+          <button id="edcmp" title="click: the Looking Glass shows this photo with default settings (no effects); click again: back to your edit">Compare with default</button>
+          <button id="edcrop" title="the whole photo again (crop zoom 1, centred)">Reset crop</button>
+          <button id="edresetkc" title="depth, softening, still point, blur, boosts, invert… back to defaults; keeps its crop and its effects (sway, loop) and display time">Reset all but crop</button>
+          <button id="edreset" title="everything back to defaults, crop included; keeps its effects (sway, loop) and display time">Reset all</button></div>
         </div>
         <div class="sliders">
           <label>Depth <output id="vDepth"></output><input id="sDepth" type="range" min="0" max="0.3" step="0.01"></label>
@@ -338,6 +355,7 @@ details summary { cursor:pointer; color:var(--muted); margin-top:12px; }
             <label title="on: Sharp at follows the still point (ticking it snaps Sharp at to the still point). Off: set them separately"><span><input type="checkbox" id="edLink" checked> 🔗 Sharp at = still point</span></label>
             <span id="edClickBox" hidden title="what a click on the photo sets">Click on photo sets <select id="edClick"><option value="sharp">Sharp at</option><option value="still">Still point</option><option value="both">Both</option></select></span>
           </div>
+          <label title="how far the crop window zooms in; or Shift+drag a rectangle on the photo">Crop zoom <output id="vZoom"></output><input id="sZoom" type="range" min="1" max="4" step="0.05"></label>
           <label id="edSharpLbl" hidden title="Samsung Portrait photo: the Looking Glass shows the phone's own background blur (as in the thumbnail). Tick to use the sharp copy the phone also keeps, e.g. to refocus it yourself with the slider above"><span><input type="checkbox" id="edSharp"> Sharp photo (no phone blur)</span></label>
           <div class="boostbox-ui">
             <div class="row"><button id="edboost" title="then drag a box around the subject (e.g. people that look flat); the depth model runs again on just that area">＋ Boost depth in a region</button></div>
@@ -349,12 +367,15 @@ details summary { cursor:pointer; color:var(--muted); margin-top:12px; }
           <label title="depth brighter than this (e.g. a white rock right in front) is clipped to it, and the rest of the depth stretched to fill the range. 255 = no cut">Foreground cut-off (max white) <output id="vCut"></output><input id="sCut" type="range" min="60" max="255" step="1"></label>
           <label title="lifts subjects that stand out from their surroundings (e.g. people on a field) off the background">Subject pop <output id="vPop"></output><input id="sPop" type="range" min="0" max="3" step="0.1"></label>
           </details>
-          <label title="for depth maps made by tools that store near = dark (the hologram looks inside out: the background pops forward). Samsung Portrait photos are already handled."><span><input type="checkbox" id="edInv"> Invert depth</span></label>
-          <label title="Crop: fill the Looking Glass's tall screen by cutting off the sides. Stretch: show the whole photo (or the zoomed frame) squeezed into the screen's shape">Fit to the screen
-            <select id="edFit"><option value="crop">Crop to fill</option><option value="stretch">Stretch to fit (whole photo)</option></select></label>
-          <label>Crop zoom <output id="vZoom"></output><input id="sZoom" type="range" min="1" max="4" step="0.05"></label>
+          <div class="loopfx" title="effects are plug-ins (src\effects\): sway moves the finished picture; a loop effect is made once for this photo (in the background) and played instead of the still">
+            <div class="lbl">Effects (plug-ins)</div>
+            <label title="alive: this photo slowly swings left and right on the Looking Glass; 'Slideshow's' follows the Sway choice in the Live tab, next to the play buttons. A playing loop effect replaces sway.">Sway <select id="edSway"><option value="">Slideshow's (Live tab)</option><option value="off">Off</option><option value="subtle">Subtle</option><option value="gentle">Gentle</option><option value="strong">Strong</option></select></label>
+            <label title="a short loop of frames made once for this photo (on this PC, in the background), then played on the Looking Glass; Send to Portrait turns it into a looping video">Loop effect <select id="edLoop"></select></label>
+            <div id="edLoopHelp" class="muted small"></div>
+            <div id="edLoopParams" class="sliders"></div>
+            <div class="row small"><button id="edLoopApply">Make loop</button><span id="edLoopStat" class="muted"></span></div>
+          </div>
           <div class="muted small">Drag the frame to crop; click the subject to make it the still point. The Looking Glass updates a few seconds after you let go.</div>
-          <div class="row"><button id="edcrop">Reset crop</button><button id="edreset">Reset all to defaults</button></div>
           <div class="row small" id="edsrc"></div>
           <div class="row small"><button id="edexp">Export this as RGB-D…</button><button id="edrmfolder" title="remove every photo from this photo's folder from the playing playlist (files are not touched)">Remove its folder from the playlist</button></div>
         </div>
@@ -550,9 +571,23 @@ function schedulePlan() {
   }, 250);
 }
 
-function addMsg(text, busy) {
+function addMsg(text, busy, near) {
+  if (near) return bubble(text, near);
   const m = $('addmsg'); m.hidden = false; m.textContent = text; m.classList.toggle('busy', !!busy);
+  m.classList.remove('flash'); void m.offsetWidth; m.classList.add('flash');   // restart the yellow flash
   clearTimeout(addMsg.t); if (!busy) addMsg.t = setTimeout(() => { m.hidden = true; }, 15000);
+}
+$('addmsg').onclick = () => { $('addmsg').hidden = true; };
+function bubble(text, el) {     // a speech bubble pointing at the button that caused it; click or 10 s closes it
+  let b = $('bubble');
+  if (!b) { b = document.createElement('div'); b.id = 'bubble'; b.className = 'bubble'; document.body.appendChild(b); b.onclick = () => { b.hidden = true; }; }
+  b.textContent = text; b.hidden = false;
+  const r = el.getBoundingClientRect();
+  b.style.left = Math.max(8, Math.min(window.innerWidth - b.offsetWidth - 8, r.left + window.scrollX)) + 'px';
+  b.style.top = (r.bottom + window.scrollY + 10) + 'px';
+  b.style.setProperty('--tip', Math.max(12, Math.min(b.offsetWidth - 20, r.left + r.width / 2 - b.getBoundingClientRect().left)) + 'px');
+  b.classList.remove('flash'); void b.offsetWidth; b.classList.add('flash');
+  clearTimeout(bubble.t); bubble.t = setTimeout(() => { b.hidden = true; }, 10000);
 }
 async function doAdd(url, body, btn) {
   const paths = $('paths').value.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
@@ -759,7 +794,9 @@ function renderGo() {
                    rendering: ['⚙', 'Making its picture for the Looking Glass right now'],
                    portrait: ['Portrait only', 'a video stored on the Portrait: shown live only with that Portrait tethered (HDMI + USB); stepping skips it otherwise'] };
     const sv = STAT[p.status] || [p.status, ''];
-    const st = (p.from === 'quilt' ? ' <span class="chip" title="made from a Looking Glass quilt">quilt</span>' : '') + (p.status === 'ready' ? '' : p.status === 'error' ? ` <span class="chip error" title="Error: ${esc(p.error || '')}">⚠</span>` : ` <span class="chip busy" title="${sv[1]}">${sv[0]}</span>`);
+    const lp = p.loop, LS = { ready: ['🔁', 'ready'], making: [`🔁 ${lp && lp.done}/${lp && lp.total}`, 'being made'], queued: ['🔁…', 'waiting to be made'], waiting: ['🔁…', 'made when it plays live'], error: ['🔁⚠', 'failed: ' + (lp && lp.error)] };
+    const st = (lp ? ` <span class="chip${lp.state === 'error' ? ' error' : lp.state === 'ready' ? ' ready' : ' busy'}" title="loop effect: ${esc(lp.label)}, ${esc((LS[lp.state] || ['', lp.state])[1])}">${(LS[lp.state] || ['🔁'])[0]}</span>` : '') +
+      (p.from === 'quilt' ? ' <span class="chip" title="made from a Looking Glass quilt">quilt</span>' : '') + (p.status === 'ready' ? '' : p.status === 'error' ? ` <span class="chip error" title="Error: ${esc(p.error || '')}">⚠</span>` : ` <span class="chip busy" title="${sv[1]}">${sv[0]}</span>`);
     return `<li draggable="true" data-i="${i}" class="${i === g.index ? 'cur' : ''}"><span class="n">${i + 1}</span>${rowThumb(p.digest)}${p.dv ? '' : `<img class="dmini" loading="lazy" src="/api/depththumb?d=${encodeURIComponent(p.digest)}" alt="" title="depth (white = near)" onerror="this.style.visibility='hidden'">`}
       <span class="t" title="${esc(p.name)}\n${esc(p.source)}\n(click to show)">${esc(p.name)}</span>${st ? `<span class="st">${st}</span>` : ''}
       <button data-a="copy" title="copy the file name">⧉</button><button data-a="up" title="move up (earlier in the order; you can also drag the row)" ${i ? '' : 'disabled'}>↑</button><button data-a="down" title="move down (later in the order; you can also drag the row)" ${i < pl.length - 1 ? '' : 'disabled'}>↓</button><button data-a="out" title="Remove from the slideshow">✕</button></li>`;
@@ -771,6 +808,59 @@ function renderGo() {
 // ---- live editor for the photo shown live ----
 const LG = () => (S && S.go && S.go.devName) || 'Looking Glass';   // the tethered device's name
 const ADJNONE = $('adjnone').textContent;
+
+// ---- loop effects (effects/*.py of kind 'loop'): controls built from each effect's params ----
+let LOOPFX = [], loopFor = null, loopDirty = false;
+fetch('/api/effects').then(r => r.json()).then(r => { LOOPFX = r.loop || [];
+  $('edLoop').innerHTML = '<option value="">None</option>' + LOOPFX.map(e => `<option value="${e.name}" ${e.ok ? '' : 'disabled'} title="${esc(e.ok ? e.help : e.why)}">${esc(e.label)}${e.ok ? '' : ' (not installed)'}</option>`).join('');
+  loopFor = null; if (S) renderEditor(); }).catch(() => {});
+function loopParamsHtml(fx, vals) {
+  return fx.params.map(p => {
+    const v = vals[p.key] !== undefined ? vals[p.key] : p.default;
+    if (p.type === 'bool') return `<label class="small"><span><input type="checkbox" data-k="${p.key}" ${v ? 'checked' : ''}> ${esc(p.label)}</span></label>`;
+    if (p.type === 'choice') return `<label>${esc(p.label)} <select data-k="${p.key}">${p.choices.map(c => `<option ${c === v ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></label>`;
+    return `<label>${esc(p.label)} <output>${v}${p.unit || ''}</output><input type="range" data-k="${p.key}" data-unit="${p.unit || ''}" min="${p.min}" max="${p.max}" step="${p.step || 1}" value="${v}"></label>`;
+  }).join('');
+}
+function loopParams() {
+  const out = {};
+  for (const el of $('edLoopParams').querySelectorAll('[data-k]')) out[el.dataset.k] = el.type === 'checkbox' ? el.checked : el.type === 'range' ? +el.value : el.value;
+  return out;
+}
+function renderLoopFx(cur) {
+  const lp = cur.loop;
+  if (loopFor !== cur.digest) { loopFor = cur.digest; loopDirty = false; }
+  if (!loopDirty) {
+    const name = lp ? lp.name : '', fx = LOOPFX.find(e => e.name === name);
+    $('edLoop').value = name;
+    const html = fx ? loopParamsHtml(fx, lp.params || {}) : '';
+    if ($('edLoopParams').dataset.html !== html) { $('edLoopParams').innerHTML = html; $('edLoopParams').dataset.html = html; }
+    $('edLoopHelp').textContent = fx ? fx.help : '';
+  }
+  $('edLoopApply').textContent = $('edLoop').value ? (lp && lp.name === $('edLoop').value && !loopDirty ? 'Make loop again' : 'Make loop') : 'Remove loop';
+  $('edLoopApply').disabled = !$('edLoop').value && !lp;
+  $('edLoopStat').textContent = !lp ? '' : lp.state === 'ready' ? ' ✓ loop ready: plays on the Looking Glass'
+    : lp.state === 'making' ? ` making: ${lp.step}${lp.total ? ` ${lp.done}/${lp.total}` : ''}…`
+    : lp.state === 'queued' ? ' waiting to be made…' : lp.state === 'error' ? ' ⚠ ' + (lp.error || 'failed')
+    : ' made when this photo plays live';
+}
+$('edLoop').onchange = () => {
+  loopDirty = true; const fx = LOOPFX.find(e => e.name === $('edLoop').value);
+  $('edLoopParams').innerHTML = fx ? loopParamsHtml(fx, {}) : ''; $('edLoopParams').dataset.html = '';
+  $('edLoopHelp').textContent = fx ? fx.help : '';
+  if (S) renderEditor();
+};
+$('edLoopParams').addEventListener('input', e => {
+  loopDirty = true; const el = e.target;
+  if (el.type === 'range') el.previousElementSibling.textContent = el.value + (el.dataset.unit || '');
+  if (S) renderEditor();
+});
+$('edLoopApply').onclick = async () => {
+  const name = $('edLoop').value;
+  const r = await post('/api/go/loop', { digest: edDigest, name, params: name ? loopParams() : null });
+  loopDirty = false;
+  addMsg(r.error || (name ? `${$('edLoop').selectedOptions[0].textContent}: making the loop for this photo in the background (the still shows meanwhile)` : 'Loop effect removed from this photo'), false, $('edLoopApply'));
+};
 let edDigest = null, edPending = 0, edTimer = null, edView = 'photo', crop = [0.5, 0.5, 1];
 const SL = [['sDepth', 'vDepth', 'depthiness'], ['sSoft', 'vSoft', 'soften'], ['sFocus', 'vFocus', 'focus'], ['sPop', 'vPop', 'pop'], ['sBokeh', 'vBokeh', 'bokeh']];
 let lastRaw = null, depthShown = '', depthTimer = null;
@@ -825,7 +915,7 @@ $('edboost').onclick = () => {
   boostMode = !boostMode;
   $('cropbox').classList.toggle('drawing', boostMode);
   $('edboost').textContent = boostMode ? 'Drag a box on the photo… (click here to cancel)' : '＋ Boost depth in a region';
-  $('photocap').textContent = boostMode ? 'Drag a box around the subject' : 'Photo: drag frame to crop · click = focus';
+  $('photocap').textContent = boostMode ? 'Drag a box around the subject' : 'Photo: drag frame to crop · Shift+drag = new crop · click = focus';
 };
 function edSrc() { return thumbUrl(edDigest); }
 function showDepth(ready) {   // the depth preview, with the cut-off applied (red = clipped)
@@ -848,6 +938,7 @@ function renderEditor() {
   $('goed').hidden = edOff; $('adjnone').hidden = !edOff;
   $('adjnone').textContent = cur && cur.dv ? `"${cur.name}" is a video stored on the Portrait (no photo on this PC): nothing to adjust here. It plays as it is.` : ADJNONE;
   if (edOff) return;
+  renderLoopFx(cur);
   $('edDur').placeholder = g.interval;
   if (document.activeElement !== $('edDur')) $('edDur').value = g.durations[cur.digest] || '';
   if (document.activeElement !== $('edSway')) $('edSway').value = (g.sways || {})[cur.digest] || '';
@@ -892,7 +983,8 @@ function renderEditor() {
   syncSharpAt();
   if (edPending && Date.now() - edPending > 1500 && cur.status === 'ready') edPending = 0;
   // big, obvious state: red while the Go is being updated, a green flash when it shows the new version
-  const busy = !!edPending || cur.status === 'queued' || cur.status === 'rendering' || (g.open && !g.compare && cur.status === 'ready' && !cur.shown);
+  const busy = !!edPending || cur.status === 'queued' || cur.status === 'rendering' || (g.open && !g.compare && cur.status === 'ready' && !cur.shown)
+    || !!(cur.loop && (cur.loop.state === 'making' || cur.loop.state === 'queued'));   // a loop effect being made
   const ed = $('goed');
   ed.classList.toggle('busy', busy);
   ed.classList.toggle('unapplied', unapplied && !busy);
@@ -904,8 +996,9 @@ function renderEditor() {
   $('edapply').hidden = $('autoupd').checked;
   $('edapply').disabled = !unapplied;
   $('edcmp').classList.toggle('on', !!g.compare);
-  $('edcmp').textContent = g.compare ? `The ${LG()} shows the DEFAULT · click to go back to your edit` : 'Compare with default';
-  $('edstat').textContent = g.compare ? `The ${LG()} shows the DEFAULT version (click the yellow button to go back)`
+  $('edcmp').textContent = !g.compare ? 'Compare with default' : g.compareReady ? `The ${LG()} shows the DEFAULT · click to go back to your edit` : 'Making the default version… · click to cancel';
+  $('edstat').textContent = g.compare ? (g.compareReady ? `The ${LG()} shows the DEFAULT version (click the yellow button to go back)`
+      : `Making this photo's default version (a few seconds); the ${LG()} switches to it when it is ready`)
     : busy ? (cur.status === 'error' ? 'Error: ' + (cur.error || '') : `Updating the ${LG()}… (it keeps the previous version until the new one is ready)`)
     : unapplied ? 'Changes not applied yet: press "Apply"'
     : cur.status === 'error' ? 'Error: ' + (cur.error || '')
@@ -949,7 +1042,8 @@ $('edvcopy').onclick = async () => {
   addMsg(r.error || 'Virtual copy added after the original and shown live: give it its own crop/settings here');
 };
 $('sZoom').oninput = () => { $('vZoom').textContent = (+$('sZoom').value).toFixed(2) + '×'; drawCrop(); sendSettings(); };
-$('edreset').onclick = () => { edPending = Date.now(); post('/api/go/settings', { digest: edDigest, reset: true }); };
+$('edreset').onclick = () => { edPending = Date.now(); post('/api/go/settings', { digest: edDigest, reset: true }).then(() => addMsg('All settings of this photo back to defaults (its effects and display time kept)', false, $('edreset'))); };
+$('edresetkc').onclick = () => { edPending = Date.now(); post('/api/go/settings', { digest: edDigest, reset: 'keepcrop' }).then(() => addMsg('Settings back to defaults, crop and effects kept', false, $('edresetkc'))); };
 $('edcrop').onclick = () => { edPending = Date.now(); crop = [0.5, 0.5, 1]; $('sZoom').value = 1; drawCrop(); post('/api/go/settings', { digest: edDigest, settings: { crop: null } }); };
 $('edphoto').onload = () => { drawCrop(); drawBoosts(); };
 $('goshuf').onclick = () => post('/api/go/order', { mode: 'shuffle' }).then(() => addMsg('Slideshow shuffled'));
@@ -978,7 +1072,7 @@ $('edsrc').onclick = e => {
 $('edcmp').onclick = async () => {   // toggle (holding didn't work on touch)
   const on = !S.go.compare;
   const r = await post('/api/go/compare', { on });
-  if (r.error) addMsg(r.error); else { S.go.compare = on; renderEditor(); }
+  if (r.error) addMsg(r.error, false, $('edcmp')); else { S.go.compare = on; renderEditor(); }
 };
 $('sCut').oninput = () => {
   $('vCut').textContent = +$('sCut').value >= 255 ? '255 (none)' : $('sCut').value;
@@ -996,8 +1090,32 @@ $('cropbox').addEventListener('pointerdown', e => {
   $('cropbox').setPointerCapture(e.pointerId);
   if (boostMode) { const p = photoFrac(e); drawBox = [p[0], p[1], p[0], p[1]]; drawBox.start = p; drawBoosts(); return; }
   dragging = { x: e.clientX, y: e.clientY, c: crop.slice(), moved: false };
+  if (e.shiftKey) cropRect = { start: photoFrac(e), x: e.clientX, y: e.clientY, moved: false };   // Shift+drag: a new crop
 });
+let cropRect = null;
+function cropToRect(r) {
+  // the crop window (the screen's shape) centred on the rectangle and just covering it
+  const img = $('edphoto'), W = img.clientWidth, H = img.clientHeight, ia = img.naturalWidth / img.naturalHeight;
+  const A = $('edFit').value === 'stretch' ? ia : (S.go.aspect || 0.5625);
+  const fw = (ia > A ? H * A : W) / W, fh = (ia > A ? H : W / A) / H;   // the whole-window size, as fractions
+  const s = Math.min(1, Math.max(1 / 4, (r[2] - r[0]) / fw, (r[3] - r[1]) / fh));
+  $('sZoom').value = 1 / s; $('vZoom').textContent = (1 / s).toFixed(2) + '×';
+  crop = [(r[0] + r[2]) / 2, (r[1] + r[3]) / 2, s];
+  const win = $('cropwin'); drawCrop();              // then the centre where the window can actually be
+  crop[0] = (win.offsetLeft + win.offsetWidth / 2) / W; crop[1] = (win.offsetTop + win.offsetHeight / 2) / H;
+}
 $('cropbox').addEventListener('pointermove', e => {
+  if (cropRect) {
+    if (Math.abs(e.clientX - cropRect.x) + Math.abs(e.clientY - cropRect.y) > 8) cropRect.moved = true;
+    if (!cropRect.moved) return;
+    const img = $('edphoto'), p = photoFrac(e), s = cropRect.start;
+    cropRect.box = [Math.min(s[0], p[0]), Math.min(s[1], p[1]), Math.max(s[0], p[0]), Math.max(s[1], p[1])];
+    const b = cropRect.box, band = $('cropband');
+    band.hidden = false;
+    Object.assign(band.style, { left: img.offsetLeft + b[0] * img.clientWidth + 'px', top: img.offsetTop + b[1] * img.clientHeight + 'px',
+      width: (b[2] - b[0]) * img.clientWidth + 'px', height: (b[3] - b[1]) * img.clientHeight + 'px' });
+    return;
+  }
   if (drawBox) {
     const p = photoFrac(e), s = drawBox.start;
     const nb = [Math.min(s[0], p[0]), Math.min(s[1], p[1]), Math.max(s[0], p[0]), Math.max(s[1], p[1])]; nb.start = s;
@@ -1018,6 +1136,12 @@ $('cropbox').addEventListener('pointerup', async e => {
     const b = drawBox; drawBox = null;
     if (b[2] - b[0] > 0.03 && b[3] - b[1] > 0.03) { boosts.push({ box: [b[0], b[1], b[2], b[3]], amount: 2.0 }); renderBoostList(); sendSettings(); }
     drawBoosts(); $('edboost').onclick();   // leaves drawing mode
+    return;
+  }
+  const r = cropRect; cropRect = null; $('cropband').hidden = true;
+  if (r && r.moved && r.box) {         // Shift+drag: crop to the rectangle
+    dragging = null;
+    if (r.box[2] - r.box[0] > 0.02 && r.box[3] - r.box[1] > 0.02) { cropToRect(r.box); edPending = Date.now(); sendSettings(); }
     return;
   }
   const d = dragging; dragging = null; if (!d) return;

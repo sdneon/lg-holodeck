@@ -9,6 +9,7 @@
 - Estimates depth for any photo with a local AI model ([Depth Anything V2](https://github.com/DepthAnything/Depth-Anything-V2)), or uses depth you already have: RGB-D files, `_depth` files, and **Samsung Portrait / Live Focus photos** (the depth the phone stored, with or without its background blur).
 - Renders each photo for **your** unit's lens (read from its calibration) and plays **playlists** full screen on the Go or the Portrait, tethered to the PC. The device's own Next / Play / Previous buttons work.
 - **Adjust per photo**, live on the device: depth strength, edge softening, the still point, a **refocus blur**, region depth boost, crop or **stretch to fit**, invert depth, display time, **sway** (the picture slowly swings as if you moved your head), and **virtual copies** (one photo several times with different crops or settings).
+- **Effects, as plug-ins:** sway, and **loop effects** made once per photo and played on the device, e.g. **breathing zoom** (the scene slowly comes closer and back, near things more than far). On the Portrait a loop becomes a looping video. Anyone can add an effect as one Python file: see [docs/effects.md](docs/effects.md).
 - **Pack for playback:** a playlist as a self-contained folder that plays on any Windows PC with your Looking Glass, with nothing to install.
 - Looking Glass Portrait standalone (experimental): converts playlists to its video format and copies them onto it; lists the videos already on it, with thumbnails.
 - Command-line tools: depth maps / RGB-D files for folders of photos, and Samsung Portrait photos to RGB-D.
@@ -44,7 +45,8 @@ start.bat  start-no-browser.bat
 setup.bat  autotune.bat                what you run
 src\                                   the program (Python, PowerShell, the page)
 tools\                                 depthmap.bat, samsung-rgbd.bat
-docs\                                  usage guide
+src\effects\                           effect plug-ins (one .py file each)
+docs\                                  usage guide, effects guide
 runtime\  models\                      made by setup.bat (portable Python, the depth model)
 library\                               your playlists, settings and caches (made by the app)
 ```

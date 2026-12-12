@@ -13,7 +13,7 @@
 - Every step is shown as it happens.
 Binds to 127.0.0.1 only; photos never leave this PC.
 """
-import argparse, hashlib, hmac, json, os, queue, re, secrets, sys, threading, time, traceback
+import argparse, glob, hashlib, hmac, json, os, queue, re, secrets, shutil, sys, threading, time, traceback
 from http.cookies import SimpleCookie
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
@@ -42,6 +42,7 @@ PORTRAIT_TETHER_DEFAULTS = dict(GO_DEFAULTS, depthiness=DEFAULTS['depthiness'])
 
 
 import sources  # noqa: E402
+import effects  # noqa: E402
 
 
 def is_rgbd(path):
@@ -123,6 +124,7 @@ class App:
         threading.Thread(target=self.go_worker, daemon=True).start()
         threading.Thread(target=self.go_ticker, daemon=True).start()
         threading.Thread(target=self.warm_up, daemon=True).start()
+        threading.Thread(target=self.loop_worker, daemon=True).start()
 
     def warm_up(self):
         """Load the depth model and compile it for the region-boost input shape in the background,
@@ -252,6 +254,10 @@ class App:
             versions = [i for i in self.items.values() if i['digest'] == digest]
             if versions:                          # same photo, other settings: a distinct device name
                 name = '%s [d%.3g f%.2g]%s' % (stem, settings['depthiness'], settings['focus'], ext)
+            lp = settings.get('loop')
+            if lp:                                # a loop effect: its own video, named by effect + settings
+                st, ex = os.path.splitext(name)
+                name = '%s [%s %s]%s' % (st, lp['name'], hashlib.sha1(json.dumps(lp['params'], sort_keys=True).encode()).hexdigest()[:4], ex)
             self.items[iid] = {'id': iid, 'name': name, 'source': path, 'digest': digest, 'serial': serial,
                                'settings': settings, 'status': 'queued', 'error': None, 'added': time.time(),
                                'mp4': name + device.SUFFIX, 'size': 0, 'seconds': None}
@@ -261,7 +267,10 @@ class App:
 
     @staticmethod
     def item_id(digest, serial, settings):
-        key = json.dumps([digest, serial, settings['model'], round(settings['depthiness'], 4), round(settings['focus'], 3)])
+        k = [digest, serial, settings['model'], round(settings['depthiness'], 4), round(settings['focus'], 3)]
+        if settings.get('loop'):                     # only loop items carry it: older ids stay the same
+            k.append(settings['loop'])
+        key = json.dumps(k, sort_keys=True)
         return hashlib.sha1(key.encode()).hexdigest()[:16]
 
     def default_serial(self):
@@ -446,6 +455,12 @@ class App:
         with open(os.path.join(LIB, 'calib', it['serial'] + '.json'), encoding='utf-8') as f:
             calib = json.load(f)
         frame = os.path.join(LIB, 'videos', iid + '.frame.png')
+        if s.get('loop') and self.kind(it['source'], s.get('source', 'auto')) != 'quilt':
+            self.convert_loop(it, calib)
+            with self.lock:
+                it.update(status='ready', error=None, size=os.path.getsize(self.video(it)), seconds=round(time.time() - t0, 1))
+            self.save()
+            return
         if self.kind(it['source'], s.get('source', 'auto')) == 'quilt':     # finished views: no depth step
             self.step(it, 'render')
             img, cols, rows, aspect = self.quilt_for(it['source'])
@@ -465,6 +480,40 @@ class App:
             it.update(status='ready', error=None, size=os.path.getsize(self.video(it)), seconds=round(time.time() - t0, 1))
         self.save()
         self.log('converted %s in %.1fs (%.1f MB)' % (it['name'], it['seconds'], it['size'] / 1e6))
+
+    def convert_loop(self, it, calib):
+        """A Portrait video that loops a loop effect: the effect's frames, each rendered, encoded as a sequence."""
+        import holo, loops
+        from PIL import Image
+        s = it['settings']
+        name = s['loop']['name']
+        mod = effects.get(name)
+        ok, why = effects.available(name) if mod else (False, 'effect %s not found' % name)
+        if not ok:
+            raise RuntimeError(why)
+        params = effects.clean(name, s['loop'].get('params'))
+        self.step(it, 'depth')
+        photo, depth = self.depth_for(it['source'], it['digest'], s['model'])
+        w, h = int(calib['screenW']), int(calib['screenH'])
+        photo, depth = holo.fit_image(photo.convert('RGB'), w, h), holo.fit_image(depth.convert('L'), w, h)
+        self.step(it, mod.EFFECT['label'])
+        pairs = mod.frames(photo, depth, params, dict(self.fx_ctx(it['serial']), digest=it['digest']))
+        tmp = os.path.join(LIB, 'videos', it['id'] + '.loop')
+        shutil.rmtree(tmp, ignore_errors=True)
+        os.makedirs(tmp)
+        try:
+            pngs = []
+            for k, (ph, dp) in enumerate(pairs):
+                self.step(it, 'render %d/%d' % (k + 1, len(pairs)))
+                pngs.append(os.path.join(tmp, '%04d.png' % k))
+                Image.fromarray(holo.render(ph, dp, calib, s['depthiness'], s['focus'])).save(pngs[-1], compress_level=1)
+            self.step(it, 'encode')
+            fps = mod.fps(params) if callable(getattr(mod, 'fps', None)) else float(params.get('fps', 10))
+            loops.encode_loop(pngs, self.loop_order(mod, len(pngs)), fps, self.video(it) + '.tmp.mp4')
+            os.replace(self.video(it) + '.tmp.mp4', self.video(it))
+            it['from'] = 'loop:' + name
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
 
     def plan(self, wanted):
         """What Apply would do: copies needed, unknown names, space."""
@@ -657,6 +706,8 @@ class App:
         self.go_seq = 0
         self.go_busy = None                          # digest being rendered
         self.go_errors = {}
+        self.loop_jobs = queue.Queue()               # digests whose loop effect frames are to be made
+        self.loop_status = {}                        # digest -> {'state': queued|making|error, 'done', 'total', 'error', 'dir'}
         self.viewer = goview.Viewer(on_key=self.go_key)
         self.show = {'index': self.resume['index'], 'playing': False, 'changed': 0.0, 'shown': None}
 
@@ -874,14 +925,19 @@ class App:
             src = self.go_cfg['sources'].get(d)
             if not src or not os.path.exists(src):
                 continue
-            with self.lock:                          # a video of this photo already on the Portrait (any settings): keep it
-                have = next((it['mp4'] for it in self.items.values()
-                             if it['digest'] == base_digest(d) and it['serial'] == serial and it['mp4'] in on_dev), None)
+            lp = self.loop_of(d)                     # a loop effect: its own looping video
+            want = {'name': lp[0].EFFECT['name'], 'params': lp[1]} if lp else None
+            fd = file_digest(src)                    # items are keyed by the file (a virtual copy shares it)
+            with self.lock:                          # a video of this photo already on the Portrait (any depth settings,
+                have = next((it['mp4'] for it in self.items.values()   # the same loop effect or none): keep it
+                             if it['digest'] == fd and it['serial'] == serial and it['mp4'] in on_dev
+                             and it['settings'].get('loop') == want), None)
             if have:
                 mp4s.append(have)
                 continue
-            self.add_one(src, dict(DEFAULTS), serial)
-            iid = self.item_id(d, serial, DEFAULTS)
+            settings = dict(DEFAULTS, loop=want) if want else dict(DEFAULTS)
+            self.add_one(src, settings, serial)
+            iid = self.item_id(fd, serial, settings)
             if iid in self.items:
                 mp4s.append(self.items[iid]['mp4'])
         self.log('"%s" for the Portrait: %d video(s), converting the missing ones' % (p['name'], len(mp4s)))
@@ -894,6 +950,7 @@ class App:
         serial = serial or self.go_serial()
         base = self.go_defaults(serial)
         s = dict(base) if defaults else self.go_settings(digest, serial)
+        s.pop('loop', None)                          # a loop effect has its own frames (loop_dir), never the still's
         for k in ('crop', 'fit', 'invert', 'sharp', 'bokeh', 'sharpat', 'pop', 'near', 'boosts'):  # added later: at their defaults, older frames stay valid
             if s[k] == base[k]:
                 del s[k]
@@ -910,7 +967,8 @@ class App:
     def go_queue(self, digest, priority=1):
         if not is_dv(digest) and not os.path.exists(self.go_frame(digest)):
             self.go_seq += 1
-            self.go_jobs.put((priority, self.go_seq, digest))
+            self.go_jobs.put((priority, self.go_seq, digest, False))
+        self.loop_queue(digest)
 
     def go_queue_all(self):
         if self.go_serial():
@@ -922,15 +980,15 @@ class App:
         from PIL import Image, ImageOps
         mem = {}                                     # digest+model -> (photo, depth): live edits skip decoding
         while True:
-            _, _, digest = self.go_jobs.get()
+            _, _, digest, defaults = self.go_jobs.get()
             serial = self.go_serial()
-            out = self.go_frame(digest, serial)
+            out = self.go_frame(digest, serial, defaults=defaults)
             if not serial or os.path.exists(out) or digest not in self.go_cfg['sources']:
                 continue
             self.go_busy = digest
             t0 = time.time()
             try:
-                s = self.go_settings(digest, serial)
+                s = dict(self.go_defaults(serial)) if defaults else self.go_settings(digest, serial)   # defaults: for Compare
                 calib = self.calibs()[serial]
                 src = self.go_cfg['sources'][digest]
                 if self.kind(src, s.get('source', 'auto')) == 'quilt':
@@ -943,36 +1001,8 @@ class App:
                     frame = holo.render_quilt(img, cols, rows, aspect, calib, s['crop'])
                     self.go_save_frame(digest, out, frame, t0)
                     continue
-                k = (digest, s['model'], serial, json.dumps(s['crop']), s['fit'], s['invert'], s['sharp'], s.get('source'), json.dumps(s['boosts']))
-                if k not in mem:                     # photo and depth already cropped to the screen
-                    if len(mem) >= 4:
-                        mem.pop(next(iter(mem)))
-                    photo, depth = self.depth_for(self.go_cfg['sources'][digest], digest, s['model'],
-                                                  s.get('source', 'depth'), sharp=s['sharp'])
-                    if s['invert']:
-                        depth = ImageOps.invert(depth)
-                    if s['boosts']:
-                        depth = self.boost_depth(photo, depth, digest, s['model'], s['boosts'])
-                        th = depth.copy(); th.thumbnail((320, 427))
-                        th.save(os.path.join(LIB, 'thumbs', 'zb_%s.png' % digest))
-                    w, h = int(calib['screenW']), int(calib['screenH'])
-                    stretch = s['fit'] == 'stretch'
-                    box = holo.crop_box(photo.width, photo.height, photo.width / photo.height if stretch else w / h, *s['crop'])
-                    dbox = holo.crop_box(depth.width, depth.height, depth.width / depth.height if stretch else w / h, *s['crop'])
-                    pc, dc = photo.crop(box), depth.crop(dbox)
-                    fit = (lambda im: im.resize((w, h), Image.LANCZOS)) if stretch else (lambda im: holo.fit_image(im, w, h))
-                    mem[k] = (fit(pc), fit(dc), photo.width / max(1, pc.width))
-                photo, depth, ratio = mem[k]
-                # softening radius is a fraction of the photo's width; the crop shows less than all of it
-                if s['near'] < 1:
-                    depth = holo.limit_near(depth, s['near'])
-                if s['pop']:
-                    depth = holo.pop(depth, s['pop'], 0.06 * ratio)
-                depth = holo.soften(depth, s['soften'] * ratio) if s['soften'] else depth
-                if s['bokeh']:
-                    import refocus
-                    photo = refocus.refocus(photo, depth, s['focus'] if s['sharpat'] is None else s['sharpat'], s['bokeh'])
-                frame = holo.render(photo, depth, calib, s['depthiness'], s['focus'])
+                photo, depth, ratio = self.go_prepare(digest, serial, s, calib, mem)
+                frame = self.go_finish(photo, depth, ratio, s, calib)
                 self.go_save_frame(digest, out, frame, t0)
             except Exception as e:  # noqa: BLE001 - shown in the page
                 self.go_errors[digest] = str(e)
@@ -981,6 +1011,198 @@ class App:
             finally:
                 self.go_busy = None
 
+    def go_prepare(self, digest, serial, s, calib, mem):
+        """(photo, depth, ratio) cropped and fitted to the screen, cached in `mem` (live edits skip decoding).
+        ratio: the photo's width / the crop's width (softening is a fraction of the photo's width)."""
+        import holo
+        from PIL import Image, ImageOps
+        k = (digest, s['model'], serial, json.dumps(s['crop']), s['fit'], s['invert'], s['sharp'], s.get('source'), json.dumps(s['boosts']))
+        if k not in mem:
+            if len(mem) >= 4:
+                mem.pop(next(iter(mem)))
+            photo, depth = self.depth_for(self.go_cfg['sources'][digest], digest, s['model'],
+                                          s.get('source', 'depth'), sharp=s['sharp'])
+            if s['invert']:
+                depth = ImageOps.invert(depth)
+            if s['boosts']:
+                depth = self.boost_depth(photo, depth, digest, s['model'], s['boosts'])
+                th = depth.copy(); th.thumbnail((320, 427))
+                th.save(os.path.join(LIB, 'thumbs', 'zb_%s.png' % digest))
+            w, h = int(calib['screenW']), int(calib['screenH'])
+            stretch = s['fit'] == 'stretch'
+            box = holo.crop_box(photo.width, photo.height, photo.width / photo.height if stretch else w / h, *s['crop'])
+            dbox = holo.crop_box(depth.width, depth.height, depth.width / depth.height if stretch else w / h, *s['crop'])
+            pc, dc = photo.crop(box), depth.crop(dbox)
+            fit = (lambda im: im.resize((w, h), Image.LANCZOS)) if stretch else (lambda im: holo.fit_image(im, w, h))
+            mem[k] = (fit(pc), fit(dc), photo.width / max(1, pc.width))
+        return mem[k]
+
+    @staticmethod
+    def go_finish(photo, depth, ratio, s, calib):
+        """The native frame from a prepared photo + depth: cut-off, pop, softening, refocus, then the views."""
+        import holo
+        if s['near'] < 1:
+            depth = holo.limit_near(depth, s['near'])
+        if s['pop']:
+            depth = holo.pop(depth, s['pop'], 0.06 * ratio)
+        depth = holo.soften(depth, s['soften'] * ratio) if s['soften'] else depth
+        if s['bokeh']:
+            import refocus
+            photo = refocus.refocus(photo, depth, s['focus'] if s['sharpat'] is None else s['sharpat'], s['bokeh'])
+        return holo.render(photo, depth, calib, s['depthiness'], s['focus'])
+
+    # ---- loop effects: a short loop of frames per photo (effects/*.py of kind 'loop') ----------
+    def loop_of(self, digest, serial=None):
+        """(effect module, clean params) of the photo's loop effect, or None."""
+        if is_dv(digest):
+            return None
+        lp = self.go_cfg.get('settings', {}).get(digest, {}).get('loop')
+        mod = lp and effects.get(lp.get('name'))
+        if not mod or mod.EFFECT['kind'] != 'loop':
+            return None
+        return mod, effects.clean(lp['name'], lp.get('params'))
+
+    def loop_dir(self, digest, serial=None):
+        """The folder of this photo's loop frames (its still's settings + the effect + its params), or None."""
+        serial = serial or self.go_serial()
+        lp = self.loop_of(digest)
+        if not lp or not serial:
+            return None
+        mod, params = lp
+        key = hashlib.sha1(json.dumps([os.path.basename(self.go_frame(digest, serial)), mod.EFFECT['name'],
+                                       mod.EFFECT.get('version', 1), params], sort_keys=True).encode()).hexdigest()[:10]
+        return os.path.join(LIB, 'loops', serial, '%s_%s' % (digest, key))
+
+    @staticmethod
+    def loop_order(mod, n):
+        """Play order: out and back for a 'pingpong' effect (0..n-1..1), else 0..n-1."""
+        return list(range(n)) + list(range(n - 2, 0, -1)) if mod.EFFECT.get('pingpong') and n > 2 else list(range(n))
+
+    def loop_queue(self, digest):
+        d = self.loop_dir(digest)
+        if not d or os.path.exists(os.path.join(d, 'loop.json')):
+            return
+        st = self.loop_status.get(digest)
+        if st and st.get('dir') == d and st['state'] in ('queued', 'making', 'error'):
+            return
+        ok, why = effects.available(self.loop_of(digest)[0].EFFECT['name'])
+        if not ok:
+            self.loop_status[digest] = {'state': 'error', 'error': why, 'dir': d}
+            return
+        self.loop_status[digest] = {'state': 'queued', 'dir': d}
+        self.loop_jobs.put(digest)
+
+    def loop_worker(self):
+        """Makes loop frames one photo at a time: the still's prepared photo + depth -> the effect's frames ->
+        each through the same finishing and rendering as the still."""
+        mem = {}
+        while True:
+            self.loop_make(self.loop_jobs.get(), mem)
+
+    def loop_make(self, digest, mem):
+        """One photo's loop: the still's prepared photo + depth -> the effect's (photo, depth) frames ->
+        each through the same finishing and rendering as the still -> loop_dir with loop.json."""
+        from PIL import Image
+        serial = self.go_serial()
+        d = self.loop_dir(digest, serial)
+        lp = self.loop_of(digest)
+        if not d or not lp or os.path.exists(os.path.join(d, 'loop.json')) or digest not in self.go_cfg['sources']:
+            self.loop_status.pop(digest, None)
+            return
+        mod, params = lp
+        t0 = time.time()
+        st = self.loop_status[digest] = {'state': 'making', 'dir': d, 'done': 0, 'total': 0, 'step': 'preparing'}
+        tmp = d + '.tmp'
+        try:
+            calib = self.calibs()[serial]
+            s = self.go_settings(digest, serial)
+            photo, depth, ratio = self.go_prepare(digest, serial, s, calib, mem)
+            st['step'] = mod.EFFECT['label']
+            pairs = mod.frames(photo, depth, params, dict(self.fx_ctx(serial), digest=digest))
+            st.update(total=len(pairs), step='rendering')
+            shutil.rmtree(tmp, ignore_errors=True)
+            os.makedirs(tmp)
+            for k, (ph, dp) in enumerate(pairs):
+                Image.fromarray(self.go_finish(ph, dp, ratio, s, calib)).save(os.path.join(tmp, '%04d.png' % k), compress_level=1)
+                st['done'] = k + 1
+            fps = mod.fps(params) if callable(getattr(mod, 'fps', None)) else float(params.get('fps', 10))
+            with open(os.path.join(tmp, 'loop.json'), 'w', encoding='utf-8') as f:
+                json.dump({'effect': mod.EFFECT['name'], 'params': params, 'frames': len(pairs),
+                           'order': self.loop_order(mod, len(pairs)), 'fps': round(fps, 3)}, f)
+            for old in glob.glob(os.path.join(os.path.dirname(d), digest + '_*')):   # older loops of this photo
+                if os.path.normcase(old) not in (os.path.normcase(tmp), os.path.normcase(d)):
+                    shutil.rmtree(old, ignore_errors=True)
+            os.replace(tmp, d)
+            self.loop_status.pop(digest, None)
+            self.log('%s loop for %s ready: %d frames (%.0f s)' % (
+                mod.EFFECT['label'], os.path.basename(self.go_cfg['sources'][digest]), len(pairs), time.time() - t0))
+            if self.go_current() == digest:
+                self.go_display()
+        except Exception as e:  # noqa: BLE001 - shown in the page
+            shutil.rmtree(tmp, ignore_errors=True)
+            self.loop_status[digest] = {'state': 'error', 'error': str(e), 'dir': d}
+            self.log('loop effect failed for %s: %s' % (os.path.basename(self.go_cfg['sources'].get(digest, '?')), e))
+            traceback.print_exc()
+
+    def go_set_loop(self, digest, name, params=None):
+        """A photo's loop effect (name None = none); its frames are made in the background."""
+        if digest not in self.go_cfg['sources']:
+            return 'no such photo'
+        if name and (not effects.get(name) or effects.get(name).EFFECT['kind'] != 'loop'):
+            return 'no such loop effect: %s' % name
+        with self.lock:
+            all_ = self.go_cfg.setdefault('settings', {})
+            cur = all_.setdefault(digest, {})
+            if name:
+                cur['loop'] = {'name': name, 'params': effects.clean(name, params)}
+            else:
+                cur.pop('loop', None)
+                if not cur:
+                    all_.pop(digest, None)
+        self.loop_status.pop(digest, None)
+        self.go_save()
+        self.loop_queue(digest)
+        self.go_display()
+
+    def loop_state(self, digest):
+        """For the page: the photo's loop effect and how far its frames are, or None."""
+        lp = self.loop_of(digest)
+        if not lp:
+            return None
+        mod, params = lp
+        d = self.loop_dir(digest)
+        out = {'name': mod.EFFECT['name'], 'label': mod.EFFECT['label'], 'params': params}
+        if d and os.path.exists(os.path.join(d, 'loop.json')):
+            out['state'] = 'ready'
+        else:
+            st = self.loop_status.get(digest) or {}
+            out.update(state=st.get('state', 'waiting'), done=st.get('done', 0), total=st.get('total', 0),
+                       step=st.get('step', ''), error=st.get('error'))
+        return out
+
+    def loop_show(self, digest):
+        """Start the photo's loop on the window if its frames are ready (loaded in the background)."""
+        d = self.loop_dir(digest)
+        ready = d and os.path.exists(os.path.join(d, 'loop.json'))
+        if not ready:
+            if self.show.get('loop'):
+                self.show['loop'] = None
+                self.viewer.set_loop(None, None, 1)
+            return
+        if self.show.get('loop') == d:
+            return
+        self.show['loop'] = d
+
+        def load():
+            import numpy as np
+            from PIL import Image
+            with open(os.path.join(d, 'loop.json'), encoding='utf-8') as f:
+                meta = json.load(f)
+            frames = [np.asarray(Image.open(os.path.join(d, '%04d.png' % k)).convert('RGB')) for k in range(meta['frames'])]
+            if self.show.get('loop') == d and self.go_current() == digest and self.viewer.is_open:
+                self.viewer.set_loop(frames, meta['order'], meta['fps'])
+        threading.Thread(target=load, daemon=True).start()
+
     def go_save_frame(self, digest, out, frame, t0):
         from PIL import Image
         os.makedirs(os.path.dirname(out), exist_ok=True)
@@ -988,7 +1210,7 @@ class App:
         os.replace(out + '.tmp.png', out)
         self.go_errors.pop(digest, None)
         # live edits make a frame per setting (~10 MB each): keep only this one and the default
-        keep = {os.path.normcase(out), os.path.normcase(self.go_frame(digest, defaults=True))}
+        keep = {os.path.normcase(out), os.path.normcase(self.go_frame(digest, defaults=True)), os.path.normcase(self.go_frame(digest))}
         folder = os.path.dirname(out)
         for f in os.listdir(folder):
             pth = os.path.join(folder, f)
@@ -998,7 +1220,10 @@ class App:
                 except OSError:
                     pass
         cur = self.go_current()
-        self.go_prune_cache(os.path.basename(folder), [out] + ([self.go_frame(cur)] if cur else []))
+        keep_now = [out, self.go_frame(digest, defaults=True)]          # its default: what Compare shows
+        if cur and not is_dv(cur):
+            keep_now += [self.go_frame(cur), self.go_frame(cur, defaults=True)]
+        self.go_prune_cache(os.path.basename(folder), keep_now)
         src = self.go_cfg['sources'][digest]
         self.log('Go frame for %s ready (%.1fs, from %s)' % (
             os.path.basename(src), time.time() - t0, self.kind(src, self.go_settings(digest).get('source', 'auto'))))
@@ -1085,13 +1310,20 @@ class App:
             self.go_display()
 
     def go_set_settings(self, digest, settings=None, reset=False):
-        """Live edit of one photo's Go settings; its frame is re-rendered first (shown when ready)."""
+        """Live edit of one photo's Go settings; its frame is re-rendered first (shown when ready).
+        reset: True = everything back to defaults but its effects (loop; sway and time are kept apart anyway);
+        'keepcrop' = the same, also keeping its crop and fit."""
         if digest not in self.go_cfg['sources']:
             return
         with self.lock:
             all_ = self.go_cfg.setdefault('settings', {})
             if reset:
-                all_.pop(digest, None)
+                keep = ('loop', 'crop', 'fit') if reset == 'keepcrop' else ('loop',)
+                kept = {k: v for k, v in all_.get(digest, {}).items() if k in keep}
+                if kept:
+                    all_[digest] = kept
+                else:
+                    all_.pop(digest, None)
             else:
                 cur = all_.setdefault(digest, {})
                 for key, lo, hi in (('depthiness', 0.0, 0.5), ('soften', 0.0, 0.1), ('focus', 0.0, 1.0), ('pop', 0.0, 4.0), ('near', 0.2, 1.0), ('bokeh', 0.0, 1.0)):
@@ -1213,10 +1445,12 @@ class App:
     def go_compare(self, on):
         """While on, show the current photo as it is with default settings (ends on another photo or an edit)."""
         d = self.go_current()
+        if is_dv(d):
+            return 'a video from the Portrait has no settings to compare'
         self.show['compare'] = d if on and d is not None else None
         if self.show['compare'] and not os.path.exists(self.go_frame_default(d)):
-            self.show['compare'] = None
-            return 'the default version of this photo isn\'t rendered yet'
+            self.go_seq += 1                          # the default version first: shown as soon as it is made
+            self.go_jobs.put((0, self.go_seq, d, True))
         self.go_display()
 
     def go_display(self):
@@ -1231,11 +1465,12 @@ class App:
             if self.show['shown'] != dev:
                 self.viewer.set_frame(np.asarray(Image.open(dev).convert('RGB')))
                 self.show['shown'] = dev
+                self.show['loop'] = None
                 self.show['shownAt'] = time.strftime('%H:%M:%S')
                 self.viewer.set_motion(0.0, 5.0)
             return
         if d is None:
-            self.viewer.set_frame(np.zeros((8, 8, 3), np.uint8)); self.show['shown'] = None
+            self.viewer.set_frame(np.zeros((8, 8, 3), np.uint8)); self.show['shown'] = None; self.show['loop'] = None
             return
         if is_dv(d):                                 # a Portrait-only video: its still, when the Portrait is live
             try:
@@ -1245,6 +1480,7 @@ class App:
             if path and self.show['shown'] != path:
                 self.viewer.set_frame(np.asarray(Image.open(path).convert('RGB')))
                 self.show['shown'] = path
+                self.show['loop'] = None
                 self.show['shownAt'] = time.strftime('%H:%M:%S')
             if path:
                 self.go_remember()
@@ -1255,8 +1491,9 @@ class App:
         path = self.go_frame_default(d) if self.show['compare'] else self.go_frame(d)
         if os.path.exists(path):
             if self.show['shown'] != path:
-                self.viewer.set_frame(np.asarray(Image.open(path).convert('RGB')))
+                self.viewer.set_frame(np.asarray(Image.open(path).convert('RGB')))   # also ends a playing loop
                 self.show['shown'] = path
+                self.show['loop'] = None
                 self.show['shownAt'] = time.strftime('%H:%M:%S')
                 try:
                     if time.time() - os.path.getmtime(path) > 3600:
@@ -1265,6 +1502,12 @@ class App:
                     pass
             self.go_remember()
             self.go_motion()
+            if self.show['compare']:
+                if self.show.get('loop'):
+                    self.show['loop'] = None
+                    self.viewer.set_loop(None, None, 1)
+            else:
+                self.loop_show(d)
         else:
             self.go_queue(d, priority=0)             # keeps showing the previous frame meanwhile
 
@@ -1402,9 +1645,7 @@ class App:
             d[digest] = round(min(3600.0, max(2.0, float(seconds))), 1)
         self.go_save()
 
-    # fraction of the view cone the scene swings each way (0.15 was too subtle to notice on the Go;
-    # 0.4 crossed the cone's edge for each eye, where the views jump: two fast jerks)
-    SWAYS = {'off': 0.0, 'subtle': 0.1, 'gentle': 0.2, 'strong': 0.3}
+    SWAYS = effects.get('sway').LEVELS               # the sway plugin's levels (effects/sway.py)
 
     def go_sway(self, digest):
         """'off' | 'subtle' | 'gentle' | 'strong': the photo's own sway if set, else the slideshow's."""
@@ -1433,18 +1674,22 @@ class App:
                 'its own setting' if own else "the slideshow's",
                 ', +-%.1f px' % amp if amp else '') + ('' if self.viewer.is_open else '; the Go window is closed'))
 
+    def fx_ctx(self, serial):
+        """What a live effect knows about the display (effects/README.md)."""
+        import holo
+        c = holo.load_calib(os.path.join(LIB, 'calib', serial + '.json'))
+        pitch, _, _, _, w, h = holo.lens(c)
+        return {'px_per_cone': w / pitch, 'width': w, 'height': h, 'device': self.go_kind(serial), 'serial': serial}
+
     def go_motion(self):
-        """Start/stop the current photo's sway on the Go window."""
+        """Start/stop the current photo's live effect (sway) on the window; returns its peak shift in px."""
         d = self.go_current()
         serial = self.go_serial()
-        cone = self.SWAYS.get(self.go_sway(d), 0.0) if d and serial else 0.0
-        amp = 0.0
-        if cone:
-            import holo
-            pitch, _, _, _, w, _ = holo.lens(holo.load_calib(os.path.join(LIB, 'calib', serial + '.json')))
-            amp = cone / (pitch / w)                 # pixels of shift for that much of the view cone
-        self.viewer.set_motion(amp, float(self.go_cfg.get('swaySec', 5)))
-        return amp
+        live = None
+        if d and serial and self.go_sway(d) != 'off':
+            live = effects.get('sway').live({'level': self.go_sway(d), 'period': self.go_cfg.get('swaySec', 5)}, self.fx_ctx(serial))
+        self.viewer.set_live(live.offset if live else None)
+        return live.peak if live else 0.0
 
     def go_ticker(self):
         while True:
@@ -1475,7 +1720,7 @@ class App:
                        'from': src and self.kind(src, gs.get('source', 'auto')),
                        'hasQuilt': bool(sib.get('quilt')), 'hasPhoto': bool(sib.get('photo')), 'isSamsung': bool(sib.get('samsung')),
                        'hasDepthFile': bool(sib.get('rgbd') or sib.get('depth') or sib.get('samsung')), 'canDepth': bool(src) and self.kind(src, 'depth') not in (None, 'quilt'),
-                       'error': self.go_errors.get(d), 'settings': gs,
+                       'error': self.go_errors.get(d), 'settings': gs, 'loop': self.loop_state(d),
                        'custom': d in self.go_cfg.get('settings', {}),
                        'shown': bool(self.show['shown']) and self.show['shown'] == self.go_frame(d, serial)})
         cal = self.calibs().get(serial) if serial else None
@@ -1495,6 +1740,7 @@ class App:
                 'open': self.viewer.is_open, 'index': self.show['index'] if pl else None,
                 'playing': self.show['playing'], 'queued': self.go_jobs.qsize(), 'busy': self.go_busy,
                 'shownAt': self.show.get('shownAt'), 'compare': bool(self.show.get('compare')),
+                'compareReady': bool(self.show.get('compare')) and os.path.exists(self.go_frame_default(self.show['compare'])),
                 'export': self.export_job, 'pack': getattr(self, 'pack_job', None),
                 'packDone': getattr(self, 'pack_done', None), 'cacheMB': self.go_cfg.get('cacheMB'), 'cacheUsedMB': self.cache_used(serial)}
 
@@ -1844,6 +2090,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, self.app.go_gallery())
         if u.path == '/api/goondevice':
             return self.send(200, self.app.go_on_device())
+        if u.path == '/api/effects':
+            return self.send(200, {'loop': effects.describe('loop')})
         if u.path == '/api/fthumb':
             p = parse_qs(u.query).get('p', [''])[0]
             try:
@@ -1919,6 +2167,10 @@ class Handler(BaseHTTPRequestHandler):
             a.go_set_duration(body.get('digest'), body.get('seconds'))
         elif path == '/api/go/sway':
             a.go_set_sway(body.get('level'), body.get('digest'))
+        elif path == '/api/go/loop':
+            err = a.go_set_loop(body.get('digest'), body.get('name') or None, body.get('params'))
+            if err:
+                return self.send(200, {'error': err})
         elif path == '/api/browse':
             return self.send(200, a.browse(body.get('paths', [])))
         elif path == '/api/pl/new':
@@ -1951,7 +2203,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, {'ok': True, 'digest': vid} if vid else {'error': 'no such photo'})
         elif path == '/api/go/settings':
             a.show['compare'] = None                 # an edit ends the comparison
-            a.go_set_settings(body.get('digest'), body.get('settings'), bool(body.get('reset')))
+            r = body.get('reset')
+            a.go_set_settings(body.get('digest'), body.get('settings'), 'keepcrop' if r == 'keepcrop' else bool(r))
         elif path == '/api/go/order':
             a.go_order(body.get('mode'), body.get('folder'), body.get('pid'))
         elif path == '/api/go/cache':

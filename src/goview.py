@@ -229,7 +229,8 @@ class Viewer:
         self.lock = threading.Lock()
         self.thread = None
         self.base = None             # the still frame (BGR) the sway moves
-        self.motion = (0.0, 6.0)     # (amplitude in pixels, period s)
+        self.motion = None           # live effect: offset(t) -> px, or None (still)
+        self.loop = None             # loop effect being played (set_loop), or None
         self.mover = None
 
     @property
@@ -249,17 +250,47 @@ class Viewer:
             user32.PostMessageW(self.hwnd, WM_CLOSE, 0, 0)
 
     def set_frame(self, rgb):
-        """rgb: (H, W, 3) uint8."""
+        """rgb: (H, W, 3) uint8. Ends a playing loop."""
         import numpy as np
+        self.loop = None
         self.base = np.ascontiguousarray(rgb[..., ::-1])
         self._show(self.base)
 
+    def set_loop(self, frames, order, fps):
+        """A loop effect: frames = RGB arrays, played in `order` (indices, repeating) at `fps`.
+        Replaces the still frame and any live effect until the next set_frame / set_loop(None)."""
+        import numpy as np
+        if not frames:
+            self.loop = None
+            return
+        loop = {'frames': [self._prep(np.ascontiguousarray(f[..., ::-1])) for f in frames],
+                'order': list(order) or list(range(len(frames))), 'fps': max(1.0, float(fps))}
+        self.loop = loop
+        threading.Thread(target=self._play, args=(loop,), daemon=True).start()
+
+    def _play(self, loop):
+        import time
+        t0, last = time.time(), None
+        while self.loop is loop and self.hwnd:
+            k = int((time.time() - t0) * loop['fps']) % len(loop['order'])
+            if k != last:
+                last = k
+                self._put(loop['frames'][loop['order'][k]])
+            time.sleep(0.01)
+        if self.loop is None and self.base is not None and self.hwnd:
+            self._show(self.base)
+
     def set_motion(self, amp_px=0.0, period=6.0):
-        """Sway: the frame slides sideways by up to amp_px pixels (sub-pixel, blended) and back every
-        `period` s. On a lenticular screen a 1-pixel shift turns the view cone by pitch/width (Go: 0.16),
-        so the scene seems to rotate slowly; nothing is re-rendered. amp_px 0 = still."""
-        self.motion = (float(amp_px), max(1.0, float(period)))
-        if amp_px and not (self.mover and self.mover.is_alive()):
+        """Sway as a sine of amp_px pixels every `period` s (amp_px 0 = still); see effects/sway.py."""
+        import math
+        amp, period = float(amp_px), max(1.0, float(period))
+        self.set_live((lambda t: amp * math.sin(2 * math.pi * t / period)) if amp else None)
+
+    def set_live(self, offset):
+        """A live effect: offset(t) = sideways shift in pixels (float, sub-pixel blended) t seconds after
+        the photo's blends are ready; None = still. Nothing is re-rendered."""
+        self.motion = offset
+        if offset and not (self.mover and self.mover.is_alive()):
             self.mover = threading.Thread(target=self._move, daemon=True)
             self.mover.start()
 
@@ -268,9 +299,13 @@ class Viewer:
         import numpy as np
         last, blends, t0 = None, {}, time.time()
         while True:
-            amp, period = self.motion
+            if self.loop is not None and self.motion:    # a loop plays instead (no sway on top)
+                last = None
+                time.sleep(0.05)
+                continue
+            offset = self.motion
             base = self.base
-            if not amp or not self.hwnd or base is None:
+            if not offset or not self.hwnd or base is None:
                 if base is not None and last is not None:
                     self._show(base)                         # back to the still frame
                 return
@@ -283,7 +318,7 @@ class Viewer:
                 del a, b
                 t0 = time.time()                             # start from the middle, smoothly
                 continue
-            s = amp * math.sin(2 * math.pi * (time.time() - t0) / period)
+            s = float(offset(time.time() - t0))
             n = math.floor(s)
             q = round((s - n) * STEPS)                       # blend steps between whole-pixel shifts
             if q == STEPS:
