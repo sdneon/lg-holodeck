@@ -111,6 +111,13 @@ main { grid-template-columns:minmax(340px,0.8fr) minmax(0,1.5fr); align-items:st
 .lists li.sel { background:var(--chip); box-shadow:inset 4px 0 var(--accent); }
 .lists li .rowplay { margin-left:auto; width:30px; height:26px; padding:0; border-radius:13px; color:var(--ok); font-size:13px; font-weight:700; flex:none; }
 .lists li .rowplay:hover { background:var(--ok); color:#fff; border-color:var(--ok); }
+/* the live playlist: a rainbow ring on its ▶, swirling while the slideshow plays */
+.lists li .rowplay.live { position:relative; border-color:transparent; overflow:hidden; isolation:isolate; }
+.lists li .rowplay.live::before { content:''; position:absolute; inset:-60%; z-index:-2;
+  background:conic-gradient(#f44, #fa0, #ee2, #4c4, #29f, #84f, #f4c, #f44); }
+.lists li .rowplay.live::after { content:''; position:absolute; inset:2px; border-radius:11px; z-index:-1; background:var(--panel); }
+.lists li .rowplay.live.playing::before { animation:swirl 2.4s linear infinite; }
+@keyframes swirl { to { transform:rotate(360deg); } }
 .lbl { font-size:12px; color:var(--muted); font-weight:600; margin:10px 0 4px; }
 .plhead { font-size:15px; margin:14px 0 6px; padding-top:10px; border-top:1px solid var(--line); }
 .help summary { margin-top:0; }
@@ -181,9 +188,9 @@ details summary { cursor:pointer; color:var(--muted); margin-top:12px; }
 </header>
 <main>
   <div id="addmsg" class="addmsg" hidden></div>
-  <button class="paneshow" data-p="left" title="show the left pane again (Playlists / Go / Portrait)">▶<span>Playlists · Go · Portrait</span></button>
+  <button class="paneshow" data-p="left" title="show the left pane again (Playlists / Live / Portrait)">▶<span>Playlists · Live · Portrait</span></button>
   <div class="pane" id="left">
-  <nav class="tabs"><button data-tab="tPl">Playlists</button><button data-tab="tGo">Go</button><button data-tab="tPo">Portrait</button><button class="panehide" data-p="left" title="hide this pane: the right pane gets the full width">◀ Hide</button></nav>
+  <nav class="tabs"><button data-tab="tPl">Playlists</button><button data-tab="tGo" title="the slideshow shown live on the connected Looking Glass (Go or Portrait)">Live</button><button data-tab="tPo">Portrait</button><button class="panehide" data-p="left" title="hide this pane: the right pane gets the full width">◀ Hide</button></nav>
   <section id="tPl" class="tab">
     <h2>Playlists <small>kept on this PC</small></h2>
     <details id="plhelp" class="help" open><summary>How to use</summary>
@@ -191,7 +198,7 @@ details summary { cursor:pointer; color:var(--muted); margin-top:12px; }
         <div><b>1.</b> Click a playlist under "Your playlists" (or <b>+ New</b> to make one). Its photos are listed under "Photos in".</div>
         <div><b>2.</b> Add photos from the right pane: <b>Add photos</b> (paste paths or Browse folder), or <b>Converted</b> → + Playlist.</div>
         <div><b>3.</b> Reorder with ↑ ↓ or drag; ✕ takes a photo out of the playlist (the file stays).</div>
-        <div><b>4.</b> Play it: <b>▶ Play on Go</b> (tethered: the PC drives the Go), or <b>Send to Portrait</b> (copied onto the Portrait, plays on its own).</div>
+        <div><b>4.</b> Play it: <b>▶ Play live</b> (tethered: the PC drives the Go or Portrait), or <b>Send to Portrait</b> (copied onto the Portrait, plays on its own).</div>
         <div class="muted">More in docs\usage.md.</div>
       </div></details>
     <div class="lbl">Your playlists: click one to open it</div>
@@ -207,14 +214,14 @@ details summary { cursor:pointer; color:var(--muted); margin-top:12px; }
       <span class="subtabs" id="plview"><button data-v="list" title="a compact list with ↑ ↓ ✕ per photo">☰ List</button><button data-v="grid" title="thumbnails: select several, drag to reorder, remove selected or all (tip: ⛶ Maximize, or hide the right pane)">▦ Thumbnails</button></span>
       <button id="plshuf" title="put the open playlist in random order">Shuffle</button>
       <button id="plsort" title="sort the open playlist by file name">Sort by name</button>
+      <button id="plfind" title="scroll to the photo being shown live" hidden>⌖</button>
     </div>
     <ol id="plitems" class="longlist"></ol>
     <div class="gal" id="plgal" hidden></div>
     <div class="mode"><div class="modeh">TETHERED: the PC drives the display (device plugged in, used as a second screen)</div>
       <div class="row">
-        <button class="primary" id="plplaygo" title="the Go plays this playlist: opens the full-screen window on the Go, starts the slideshow and switches to the Go tab (frames are made on this PC)">▶ Play on Go</button>
-        <button id="plpack" title="a playback-only copy of this playlist in the &quot;out&quot; folder (config.json): its finished Go frames + a small player, ~10 MB per photo. Plays on the Go tethered to any Windows PC: nothing to install, no Holodeck needed. A message here says when it is done.">📦 Pack for playback…</button>
-        <span title="later: the Portrait as a second display, like the Go"><button disabled>Play on Portrait (later)</button></span>
+        <button class="primary" id="plplaygo" title="play this playlist live on the connected Looking Glass (Go or Portrait): opens the full-screen window on it, starts the slideshow and switches to the Live tab (frames are made on this PC)">▶ Play live</button>
+        <button id="plpack" title="a playback-only copy of this playlist in the &quot;out&quot; folder (config.json): its finished frames + a small player, ~10 MB per photo. Plays on that Looking Glass tethered to any Windows PC: nothing to install, no Holodeck needed. A message here says when it is done.">📦 Pack for playback…</button>
       </div></div>
     <div class="mode"><div class="modeh">STANDALONE: copied onto the device, plays without the PC</div>
       <div class="row">
@@ -235,22 +242,23 @@ details summary { cursor:pointer; color:var(--muted); margin-top:12px; }
     <details id="parkedBox"><summary>Parked on the Portrait (not in the playlist): <span id="parkedN">0</span></summary><ol id="parked"></ol></details>
   </section>
   <section id="tGo" class="tab">
-    <h2>Go: now playing <small id="gocount"></small></h2>
-    <div class="muted small" style="margin-bottom:6px">TETHERED: the Go shows the active playlist from this PC. Click a photo to show and adjust it.</div>
-    <div id="gostat" class="plan muted">Looking for the Go…</div>
+    <h2>Live: now playing <small id="gocount"></small></h2>
+    <div class="muted small" style="margin-bottom:6px">TETHERED: the connected Looking Glass (Go or Portrait) shows the live playlist from this PC. Click a photo to show and adjust it.</div>
+    <div id="gostat" class="plan muted">Looking for a Looking Glass display…</div>
     <div class="row" style="margin-bottom:10px">
-      <button class="primary" id="goopen" title="open / close the full-screen window on the Go's display">Show on Go</button>
-      <button id="goprev" title="previous (Left arrow on the Go window)">◀</button>
-      <button id="goplay" title="play / pause (Space on the Go window)">▶ Play</button>
-      <button id="gonext" title="next (Right arrow on the Go window)">▶|</button>
+      <button class="primary" id="goopen" title="open / close the full-screen window on the Looking Glass display">Show</button>
+      <button id="gofind" title="scroll the list to the photo being shown">⌖</button>
+      <button id="goprev" title="previous (Left arrow on the Looking Glass window, or its button)">◀</button>
+      <button id="goplay" title="play / pause (Space on the Looking Glass window, or its button)">▶ Play</button>
+      <button id="gonext" title="next (Right arrow on the Looking Glass window, or its button)">▶|</button>
       <span class="muted">every</span><input id="goint" type="number" min="2" step="1" style="width:60px"><span class="muted">s</span>
-      <label class="small" title="alive: each photo slowly swings left and right on the Go, as if you moved your head (no extra rendering; a photo can have its own setting in Adjust)">Sway <select id="gosway"><option value="off">Off</option><option value="subtle">Subtle</option><option value="gentle">Gentle</option><option value="strong">Strong</option></select></label>
+      <label class="small" title="alive: each photo slowly swings left and right on the Looking Glass, as if you moved your head (no extra rendering; a photo can have its own setting in Adjust)">Sway <select id="gosway"><option value="off">Off</option><option value="subtle">Subtle</option><option value="gentle">Gentle</option><option value="strong">Strong</option></select></label>
     </div>
     <div class="row small" style="margin-bottom:10px">
       <button id="goshuf" title="put the playing playlist in random order">Shuffle</button><button id="gosort" title="sort the playing playlist by file name">Sort by name</button>
       <button id="goexpall" title="write photo | depth (_rgbd.jpg) and _depth.jpg for every photo in the slideshow, with each photo's depth settings">Export all as RGB-D…</button>
       <span class="muted" id="gocache"></span>
-      <span class="muted">limit</span><input id="gocachemb" type="number" min="300" step="100" style="width:72px" title="MB of Go frames kept on this PC; the least recently shown are deleted first"><span class="muted">MB</span>
+      <span class="muted">limit</span><input id="gocachemb" type="number" min="300" step="100" style="width:72px" title="MB of frames kept on this PC (per device); the least recently shown are deleted first"><span class="muted">MB</span>
       <span class="muted">· keys: ← → step, Space play/pause</span>
     </div>
     <ol id="gopl" class="longlist"></ol>
@@ -276,11 +284,11 @@ details summary { cursor:pointer; color:var(--muted); margin-top:12px; }
   </section>
   <section id="tConv" class="tab">
     <div class="row subtabs" id="convsub">
-      <button data-sub="convgo" title="photos known for the Go: in any playlist, with or without a ready frame">For the Go <small id="cvcount"></small></button>
+      <button data-sub="convgo" title="photos in your playlists, with or without a ready frame for the Looking Glass">For Live <small id="cvcount"></small></button>
       <button data-sub="convpo" title="Portrait videos made on this PC">For the Portrait <small id="libcount"></small></button>
     </div>
     <div id="convgo" class="sub">
-      <div class="muted small">Every photo added to a playlist. <b>Go ✓</b> = its Go frame is ready on this PC (made for the playing playlist; the oldest are deleted past the cache limit in the Go tab). <b>D</b> = depth ready. Select some and add them to the open playlist.</div>
+      <div class="muted small">Every photo added to a playlist. <b>Live ✓</b> = its frame for the connected Looking Glass is ready on this PC (made for the live playlist; the oldest are deleted past the cache limit in the Live tab). <b>D</b> = depth ready. Select some and add them to the open playlist.</div>
       <div class="gal" id="cvgal"></div>
     </div>
     <div id="convpo" class="sub">
@@ -289,38 +297,38 @@ details summary { cursor:pointer; color:var(--muted); margin-top:12px; }
     </div>
   </section>
   <section id="tAdj" class="tab">
-    <div id="adjnone" class="muted">Nothing to adjust: play a playlist on the Go (Playlists tab), then click a photo in the Go tab. The photo on the Go is adjusted here.</div>
+    <div id="adjnone" class="muted">Nothing to adjust: play a playlist live (Playlists tab), then click a photo in the Live tab. The photo on the Looking Glass is adjusted here.</div>
     <div id="goed" class="goed" hidden>
       <div class="edhead"><b>Adjust this photo</b> <span id="edname" class="muted"></span></div>
       <div class="edstatus" id="edstat"></div>
       <div class="row" style="margin-bottom:8px">
-        <label class="small"><input type="checkbox" id="autoupd" checked> Update the Go automatically</label>
-        <button class="primary" id="edapply" hidden>Apply to Go</button>
-        <label class="small" title="how long this photo stays on the Go while the slideshow plays; empty = the slideshow's time (Go tab)">Show for <input id="edDur" type="number" min="2" step="1" style="width:64px"> s</label>
-        <label class="small" title="alive: this photo slowly swings left and right on the Go; 'Slideshow's' follows the Sway choice in the Go tab">Sway <select id="edSway"><option value="">Slideshow's</option><option value="off">Off</option><option value="subtle">Subtle</option><option value="gentle">Gentle</option><option value="strong">Strong</option></select></label>
+        <label class="small"><input type="checkbox" id="autoupd" checked> Update the Looking Glass automatically</label>
+        <button class="primary" id="edapply" hidden>Apply</button>
+        <label class="small" title="how long this photo stays on the Looking Glass while the slideshow plays; empty = the slideshow's time (Live tab)">Show for <input id="edDur" type="number" min="2" step="1" style="width:64px"> s</label>
+        <label class="small" title="alive: this photo slowly swings left and right on the Looking Glass; 'Slideshow's' follows the Sway choice in the Live tab, next to the play buttons">Sway <select id="edSway"><option value="">Slideshow's (Live tab)</option><option value="off">Off</option><option value="subtle">Subtle</option><option value="gentle">Gentle</option><option value="strong">Strong</option></select></label>
         <button id="edvcopy" title="adds this photo again right after it in the playlist, with its own crop, depth, time and sway (starts as a copy of these settings). The file is not copied. Remove a copy like any playlist photo.">⧉ Virtual copy</button>
       </div>
       <div class="edbody">
         <div class="edpics">
         <div class="pics2">
-          <figure><div class="cropbox" id="cropbox" title="drag the frame to choose what the Go shows; click (without dragging) on the subject to keep it still">
+          <figure><div class="cropbox" id="cropbox" title="drag the frame to choose what the Looking Glass shows; click (without dragging) on the subject to keep it still">
             <img id="edphoto" alt="" draggable="false"><div class="cropwin" id="cropwin"></div>
           </div><figcaption id="photocap">Photo: drag frame to crop · click = focus</figcaption></figure>
           <figure><img id="eddepth" alt="" class="depthimg"><figcaption>Depth: white = near · <span style="color:#e44">red = cut off</span></figcaption></figure>
         </div>
-        <div class="row"><button id="edcmp" title="click: the Go shows this photo with default settings; click again: back to your edit">Compare with default on the Go</button></div>
+        <div class="row"><button id="edcmp" title="click: the Looking Glass shows this photo with default settings; click again: back to your edit">Compare with default</button></div>
         </div>
         <div class="sliders">
           <label>Depth <output id="vDepth"></output><input id="sDepth" type="range" min="0" max="0.3" step="0.01"></label>
           <label>Edge softening <output id="vSoft"></output><input id="sSoft" type="range" min="0" max="0.08" step="0.005"></label>
-          <label title="the depth that stays still on the Go while the rest moves with your viewing angle (0 far .. 1 near). Click the photo to set it">Still point (focus) <output id="vFocus"></output><input id="sFocus" type="range" min="0" max="1" step="0.02"></label>
+          <label title="the depth that stays still on the Looking Glass while the rest moves with your viewing angle (0 far .. 1 near). Click the photo to set it">Still point (focus) <output id="vFocus"></output><input id="sFocus" type="range" min="0" max="1" step="0.02"></label>
           <label title="refocus: blurs everything by how far it is in depth from 'Sharp at'. 0 = off">Background blur (refocus) <output id="vBokeh"></output><input id="sBokeh" type="range" min="0" max="1" step="0.05"></label>
           <label title="the depth kept sharp by Background blur (0 far .. 1 near)">Sharp at <output id="vSharpAt"></output><input id="sSharpAt" type="range" min="0" max="1" step="0.02"></label>
           <div class="row small">
             <label title="on: Sharp at follows the still point (ticking it snaps Sharp at to the still point). Off: set them separately"><span><input type="checkbox" id="edLink" checked> 🔗 Sharp at = still point</span></label>
             <span id="edClickBox" hidden title="what a click on the photo sets">Click on photo sets <select id="edClick"><option value="sharp">Sharp at</option><option value="still">Still point</option><option value="both">Both</option></select></span>
           </div>
-          <label id="edSharpLbl" hidden title="Samsung Portrait photo: the Go shows the phone's own background blur (as in the thumbnail). Tick to use the sharp copy the phone also keeps, e.g. to refocus it yourself with the slider above"><span><input type="checkbox" id="edSharp"> Sharp photo (no phone blur)</span></label>
+          <label id="edSharpLbl" hidden title="Samsung Portrait photo: the Looking Glass shows the phone's own background blur (as in the thumbnail). Tick to use the sharp copy the phone also keeps, e.g. to refocus it yourself with the slider above"><span><input type="checkbox" id="edSharp"> Sharp photo (no phone blur)</span></label>
           <div class="boostbox-ui">
             <div class="row"><button id="edboost" title="then drag a box around the subject (e.g. people that look flat); the depth model runs again on just that area">＋ Boost depth in a region</button></div>
             <div id="boostlist"></div>
@@ -332,11 +340,11 @@ details summary { cursor:pointer; color:var(--muted); margin-top:12px; }
           <label title="lifts subjects that stand out from their surroundings (e.g. people on a field) off the background">Subject pop <output id="vPop"></output><input id="sPop" type="range" min="0" max="3" step="0.1"></label>
           </details>
           <label title="for depth maps made by tools that store near = dark (the hologram looks inside out: the background pops forward). Samsung Portrait photos are already handled."><span><input type="checkbox" id="edInv"> Invert depth</span></label>
-          <label title="Crop: fill the Go's tall screen by cutting off the sides. Stretch: show the whole photo (or the zoomed frame) squeezed into the screen's shape">Fit to the Go
+          <label title="Crop: fill the Looking Glass's tall screen by cutting off the sides. Stretch: show the whole photo (or the zoomed frame) squeezed into the screen's shape">Fit to the screen
             <select id="edFit"><option value="crop">Crop to fill</option><option value="stretch">Stretch to fit (whole photo)</option></select></label>
           <label>Crop zoom <output id="vZoom"></output><input id="sZoom" type="range" min="1" max="4" step="0.05"></label>
-          <div class="muted small">Drag the frame to crop; click the subject to make it the still point. The Go updates a few seconds after you let go.</div>
-          <div class="row"><button id="edcrop">Reset crop</button><button id="edreset">Reset all to Go defaults</button></div>
+          <div class="muted small">Drag the frame to crop; click the subject to make it the still point. The Looking Glass updates a few seconds after you let go.</div>
+          <div class="row"><button id="edcrop">Reset crop</button><button id="edreset">Reset all to defaults</button></div>
           <div class="row small" id="edsrc"></div>
           <div class="row small"><button id="edexp">Export this as RGB-D…</button><button id="edrmfolder" title="remove every photo from this photo's folder from the playing playlist (files are not touched)">Remove its folder from the playlist</button></div>
         </div>
@@ -346,8 +354,8 @@ details summary { cursor:pointer; color:var(--muted); margin-top:12px; }
   </div>
   <button class="paneshow" data-p="right" title="show the right pane again (Add photos / Converted / Adjust)">◀<span>Add photos · Converted · Adjust</span></button>
   <section class="log">
-    <h2>Activity</h2>
-    <pre id="log"></pre>
+    <details id="logbox"><summary><h2 style="display:inline">Activity</h2> <span class="muted small">(the app's detailed log, for troubleshooting)</span></summary>
+    <pre id="log"></pre></details>
   </section>
 </main>
 <script>
@@ -402,13 +410,15 @@ function render() {
   const g = S.go, total = g.playlist.length, ready = g.playlist.filter(p => p.status === 'ready').length;
   if (g.busy || g.queued) {
     const pct = total ? Math.round(100 * ready / total) : 0;
-    $('job').innerHTML += `<div class="jobline"><b>Go: preparing ${esc(g.busyName || '')}</b> <span class="muted">${ready} of ${total} ready · ${g.queued} waiting</span><div class="bar"><i style="width:${pct}%"></i></div></div>`;
+    $('job').innerHTML += `<div class="jobline"><b>${LG()}: preparing ${esc(g.busyName || '')}</b> <span class="muted">${ready} of ${total} ready · ${g.queued} waiting</span><div class="bar"><i style="width:${pct}%"></i></div></div>`;
   }
   if (g.export) $('job').innerHTML += `<div class="jobline"><b>Exporting RGB-D: ${esc(g.export.name)}</b> <span class="muted">${g.export.done} of ${g.export.total}</span><div class="bar"><i style="width:${Math.round(100 * g.export.done / g.export.total)}%"></i></div></div>`;
   if (!$('job').innerHTML) $('job').innerHTML = '<span class="muted">Idle</span>';
   renderLib(); renderPlaylist(); renderGo(); renderPlaylists();
-  const log = $('log'), atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 4;
-  log.textContent = S.log.join('\n'); if (atEnd) log.scrollTop = log.scrollHeight;
+  if ($('logbox').open) {                        // collapsed (the default): not updated
+    const log = $('log'), atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 4, txt = S.log.join('\n');
+    if (log.textContent !== txt) { log.textContent = txt; if (atEnd) log.scrollTop = log.scrollHeight; }
+  }
 }
 
 function renderLib() {
@@ -447,6 +457,13 @@ function itemLabel(mp4) {
   return { it, name };
 }
 
+// a video on the Portrait: its centre view as a thumbnail (made on first view, from the drive, read-only)
+const devImg = mp4 => `<img loading="lazy" src="/api/devthumb?f=${encodeURIComponent(mp4)}" alt="" onerror="this.style.visibility='hidden'">`;
+const showBtn = () => S.go.portraitLive ? '<button data-a="show" title="show it now on the Portrait (live window); the slideshow pauses, step or play to go back">👁 Show</button>' : '';
+async function devShow(mp4) {
+  const r = await post('/api/dev/show', { name: mp4 });
+  addMsg(r.error || `Showing "${itemLabel(mp4).name}" on the Portrait (slideshow paused; ◀ ▶ or Play in the Live tab to go back)`);
+}
 function renderPlaylist() {
   const d = S.device;
   if (!draft) { $('pl').innerHTML = '<li class="muted">Connect the Portrait to see its playlist.</li>'; $('apply').disabled = true; return; }
@@ -455,15 +472,16 @@ function renderPlaylist() {
   const plHtml = draft.map((mp4, i) => {
     const { it, name } = itemLabel(mp4);
     const where = d && mp4 in d.files ? '' : (it ? (it.status === 'ready' ? ' <span class="chip dev">will copy</span>' : ' <span class="chip busy">converting</span>') : ' <span class="chip error">missing</span>');
-    return `<li draggable="true" data-i="${i}"><span class="n">${i + 1}</span>${it ? `<img src="/api/thumb?id=${it.id}" alt="">` : '<span class="mini"></span>'}
-      <span class="t" title="${esc(name)}">${esc(name)}${where}</span>
+    const onDev = d && mp4 in d.files;
+    return `<li draggable="true" data-i="${i}"><span class="n">${i + 1}</span>${it ? `<img loading="lazy" src="/api/thumb?id=${it.id}" alt="">` : onDev ? devImg(mp4) : '<span class="mini"></span>'}
+      <span class="t" title="${esc(name)}">${esc(name)}${where}</span>${onDev ? showBtn() : ''}
       <button data-a="up" title="move up (earlier in the order; you can also drag the row)" ${i ? '' : 'disabled'}>↑</button><button data-a="down" title="move down (later in the order; you can also drag the row)" ${i < draft.length - 1 ? '' : 'disabled'}>↓</button><button data-a="out" title="Remove from the playlist (the video stays on the Portrait)">✕</button></li>`;
   }).join('');
   if ($('pl').dataset.html !== plHtml) { $('pl').innerHTML = plHtml; $('pl').dataset.html = plHtml; }
   const parked = d ? Object.keys(d.files).filter(f => !draft.includes(f)).sort() : [];
   $('parkedN').textContent = parked.length + (parked.length ? ' (' + MB(parked.reduce((s, f) => s + d.files[f], 0)) + ')' : '');
-  const pHtml = parked.map(f => `<li data-f="${esc(f)}"><span class="t">${esc(itemLabel(f).name)}</span><span class="muted">${MB(d.files[f])}</span>
-      <button data-a="in">+ Playlist</button><button data-a="del" title="Delete this video from the Portrait">Delete</button></li>`).join('');
+  const pHtml = parked.map(f => `<li data-f="${esc(f)}">${devImg(f)}<span class="t">${esc(itemLabel(f).name)}</span><span class="muted">${MB(d.files[f])}</span>
+      ${showBtn()}<button data-a="in">+ Playlist</button><button data-a="del" title="Delete this video from the Portrait">Delete</button></li>`).join('');
   if ($('parked').dataset.html !== pHtml) { $('parked').innerHTML = pHtml; $('parked').dataset.html = pHtml; }
   $('revert').disabled = !dirty;
   schedulePlan();
@@ -520,6 +538,7 @@ $('lib').onclick = async e => {
 $('pl').onclick = e => {
   const b = e.target.closest('button'); if (!b) return;
   const i = +b.closest('li').dataset.i;
+  if (b.dataset.a === 'show') { devShow(draft[i]); return; }
   if (b.dataset.a === 'up') [draft[i - 1], draft[i]] = [draft[i], draft[i - 1]];
   if (b.dataset.a === 'down') [draft[i + 1], draft[i]] = [draft[i], draft[i + 1]];
   if (b.dataset.a === 'out') draft.splice(i, 1);
@@ -536,6 +555,7 @@ $('pl').addEventListener('drop', e => {
 $('parked').onclick = e => {
   const b = e.target.closest('button'); if (!b) return;
   const f = b.closest('li').dataset.f;
+  if (b.dataset.a === 'show') { devShow(f); return; }
   if (b.dataset.a === 'in') { draft.push(f); render(); }
   if (b.dataset.a === 'del' && confirm(`Delete "${itemLabel(f).name}" from the Portrait? It is not in the playlist. If it isn't in your library, it can't be copied back without reconverting.`)) post('/api/delete', { mp4: f });
 };
@@ -561,12 +581,15 @@ function selDigests() { const p = S && S.go && selList(); return new Set(p ? p.i
 function renderPlaylists() {
   const g = S.go;
   if (!selList()) selPl = g.active || (g.lists[0] && g.lists[0].id);
-  const lHtml = g.lists.map(p => `<li data-id="${p.id}" class="${p.id === selPl ? 'sel' : ''}" title="${p.id === selPl ? 'open: its photos are listed below' : 'click to open this playlist'}"><span class="t">☰ ${esc(p.name)}</span><span class="muted">${p.items.length} photos</span>${p.id === g.active ? '<span class="chip ready" title="the Go shows this playlist when tethered">▶ playing on Go</span>' : ''}<button class="rowplay" data-play="${p.id}" title="▶ Play &quot;${esc(p.name)}&quot; on the Go: makes it the Go's playlist, opens the Go window and starts the slideshow">▶</button></li>`).join('');
+  const lHtml = g.lists.map(p => `<li data-id="${p.id}" class="${p.id === selPl ? 'sel' : ''}" title="${p.id === selPl ? 'open: its photos are listed below' : 'click to open this playlist'}"><span class="t">☰ ${esc(p.name)}</span><span class="muted">${p.items.length} photos</span>${p.id === g.active
+    ? `<button class="rowplay live${g.open && g.playing ? ' playing' : ''}" data-play="${p.id}" title="the live playlist${g.open && g.playing ? ': playing now' : ' (paused or window closed): click to play'}">▶</button>`
+    : `<button class="rowplay" data-play="${p.id}" title="▶ Play &quot;${esc(p.name)}&quot; live: makes it the live playlist, opens the window on the Looking Glass and starts the slideshow">▶</button>`}</li>`).join('');
   if ($('pllists').dataset.html !== lHtml) { $('pllists').innerHTML = lHtml; $('pllists').dataset.html = lHtml; }
   const p = selList(); if (!p) return;
   const isAct = p.id === g.active;
   $('plname').textContent = p.name;
-  $('plcnt').textContent = p.items.length + ' photos' + (isAct ? ' · playing on the Go' : '');
+  $('plcnt').textContent = p.items.length + ' photos' + (isAct ? ' · the live playlist' : '');
+  $('plfind').hidden = !isAct;
   $('addgo').textContent = `Add to playlist "${p.name}"`;
   const pk = g.pack, pd = g.packDone;
   if (pd && pd.at !== packSeen) {                // a pack finished: say so (not for one done before this page opened)
@@ -584,11 +607,11 @@ function renderPlaylists() {
   $('plpack').disabled = !!pk;
   $('plpack').textContent = pk ? `📦 Packing "${pk.name}": ${pk.step} ${pk.done}/${pk.total}…` : '📦 Pack for playback…';
   const playing = isAct && g.open && g.playing;
-  $('plplaygo').disabled = playing; $('plplaygo').textContent = playing ? '▶ Playing on the Go' : '▶ Play on Go';
+  $('plplaygo').disabled = playing; $('plplaygo').textContent = playing ? `▶ Playing live on the ${g.devName || 'Go'}` : '▶ Play live';
   $('pldel').disabled = g.lists.length < 2;
   const cur = isAct && g.index !== null ? g.playlist[g.index] : null;
   const iHtml = p.items.length ? p.items.map((d, i) => `<li draggable="true" data-i="${i}" class="${cur && cur.digest === d ? 'cur' : ''}"><span class="n">${i + 1}</span><img loading="lazy" src="/api/thumb?d=${d}" alt="">
-      <span class="t" title="${isAct ? 'click to show it on the Go and adjust it' : 'play this playlist on the Go to show or adjust it'}">${esc(g.names[d] || d)}</span>
+      <span class="t" title="${isAct ? 'click to show it live and adjust it' : 'play this playlist live to show or adjust it'}">${esc(g.names[d] || d)}</span>
       <button data-a="up" title="move up (earlier in the order; you can also drag the row)" ${i ? '' : 'disabled'}>↑</button><button data-a="down" title="move down (later in the order; you can also drag the row)" ${i < p.items.length - 1 ? '' : 'disabled'}>↓</button><button data-a="out" title="remove from this playlist (the photo file is not touched)">✕</button></li>`).join('')
     : '<li class="muted">Empty: add photos in the right pane (Add photos, or + Playlist under Converted).</li>';
   if ($('plitems').dataset.html !== iHtml) { $('plitems').innerHTML = iHtml; $('plitems').dataset.html = iHtml; }
@@ -612,6 +635,18 @@ $('pldel').onclick = async () => {
 $('plshuf').onclick = () => post('/api/go/order', { mode: 'shuffle', pid: selPl }).then(() => addMsg('Playlist shuffled'));
 $('plsort').onclick = () => post('/api/go/order', { mode: 'name', pid: selPl }).then(() => addMsg('Playlist sorted by name'));
 $('plplaygo').onclick = () => playOnGo(selPl);
+function scrollToCur(listId) {
+  const box = $(listId), li = box && box.querySelector('.cur');
+  if (!li) { addMsg('No photo is being shown right now'); return; }
+  // scroll only inside the list, never the page
+  const top = li.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop;
+  box.scrollTo({ top: top - (box.clientHeight - li.offsetHeight) / 2, behavior: 'smooth' });
+}
+$('gofind').onclick = () => scrollToCur('gopl');
+$('plfind').onclick = () => {
+  if ($('plitems').offsetParent) return scrollToCur('plitems');
+  const g = $('plgal').querySelector('.gitems'); if (g) { g.id = g.id || 'plgitems'; scrollToCur(g.id); }
+};
 let packSeen;                                    // packDone.at already announced (undefined = page just opened)
 $('plpack').onclick = async () => {
   const p = selList();
@@ -620,13 +655,13 @@ $('plpack').onclick = async () => {
   const r = await post('/api/go/pack', { pid: p.id }); addMsg(r.msg || r.error);
 };
 async function playOnGo(id) {    // make it the Go's playlist, open the Go window, start the slideshow, show the Go tab
-  const name = S.go.lists.find(l => l.id === id).name;
+  const name = S.go.lists.find(l => l.id === id).name, dn = S.go.devName || 'Go';
   if (id !== S.go.active) await post('/api/pl/activate', { id });
-  if (!S.go.device) { addMsg(`"${name}" is now the Go's playlist, but the Go isn't connected (switch it on, plug it in): frames are prepared meanwhile.`); showTab('left', 'tGo'); return; }
+  if (!S.go.device) { addMsg(`"${name}" is now the live playlist, but no Looking Glass display is connected (switch it on, plug it in): frames are prepared meanwhile.`); showTab('left', 'tGo'); return; }
   if (!S.go.open) { const r = await post('/api/go/open', { open: true }); if (r.error) { addMsg(r.error); return; } }
   await post('/api/go/play', { playing: true });
   showTab('left', 'tGo');
-  addMsg(`Playing "${name}" on the Go (every ${S.go.interval} s; pause in the Go tab or with Space on the Go window)`);
+  addMsg(`Playing "${name}" live on the ${dn} (every ${S.go.interval} s; pause in the Live tab or with Space on its window)`);
 }
 $('pltopo').onclick = async () => {
   const p = selList();
@@ -659,11 +694,12 @@ function renderGo() {
   const g = S.go, pl = g.playlist;
   const ready = pl.filter(p => p.status === 'ready').length;
   const act = g.lists.find(p => p.id === g.active); $('gocount').textContent = (act ? `"${act.name}" · ` : '') + (pl.length ? `${pl.length} photos · ${ready} ready` : '');
+  const dn = g.devName || 'Go';
   $('gostat').innerHTML = g.device
-    ? `Go <b>${esc(g.device.serial)}</b> connected · display ${g.device.rect[2]}×${g.device.rect[3]}` +
+    ? `${dn} <b>${esc(g.device.serial)}</b> connected · display ${g.device.rect[2]}×${g.device.rect[3]}` +
       (g.busy ? ' · rendering…' : '') + (g.queued ? ` · ${g.queued} waiting` : '') + (g.open ? ' · <b>showing</b>' : '')
-    : `No Go connected (switch it on and plug it in)` + (g.serial ? ` · frames are made for ${esc(g.serial)} meanwhile` : '');
-  $('goopen').textContent = g.open ? 'Close on Go' : 'Show on Go';
+    : `No Go or Portrait display connected (switch it on and plug it in)` + (g.serial ? ` · frames are made for the ${dn} ${esc(g.serial)} meanwhile` : '');
+  $('goopen').textContent = g.open ? `Close on ${dn}` : `Show on ${dn}`;
   $('goopen').disabled = !g.device && !g.open;
   $('goplay').textContent = g.playing ? '❚❚ Pause' : '▶ Play';
   for (const id of ['goprev', 'gonext', 'goplay']) $(id).disabled = !pl.length;
@@ -672,8 +708,8 @@ function renderGo() {
   if (document.activeElement !== $('gosway')) $('gosway').value = g.sway || 'off';
   $('gocache').textContent = `· frames cache ${(g.cacheUsedMB / 1000).toFixed(1)} GB`;
   const html = pl.length ? pl.map((p, i) => {
-    const STAT = { queued: ['⏳', 'Waiting: its Go picture will be made soon (in the background, a few seconds each)'],
-                   rendering: ['⚙', 'Making its Go picture right now'] };
+    const STAT = { queued: ['⏳', 'Waiting: its picture for the Looking Glass will be made soon (in the background, a few seconds each)'],
+                   rendering: ['⚙', 'Making its picture for the Looking Glass right now'] };
     const sv = STAT[p.status] || [p.status, ''];
     const st = (p.from === 'quilt' ? ' <span class="chip" title="made from a Looking Glass quilt">quilt</span>' : '') + (p.status === 'ready' ? '' : p.status === 'error' ? ` <span class="chip error" title="Error: ${esc(p.error || '')}">⚠</span>` : ` <span class="chip busy" title="${sv[1]}">${sv[0]}</span>`);
     return `<li draggable="true" data-i="${i}" class="${i === g.index ? 'cur' : ''}"><span class="n">${i + 1}</span><img loading="lazy" src="/api/thumb?d=${p.digest}" alt=""><img class="dmini" loading="lazy" src="/api/depththumb?d=${p.digest}" alt="" title="depth (white = near)" onerror="this.style.visibility='hidden'">
@@ -684,7 +720,8 @@ function renderGo() {
   renderEditor();
 }
 
-// ---- live editor for the photo on the Go ----
+// ---- live editor for the photo shown live ----
+const LG = () => (S && S.go && S.go.devName) || 'Looking Glass';   // the tethered device's name
 let edDigest = null, edPending = 0, edTimer = null, edView = 'photo', crop = [0.5, 0.5, 1];
 const SL = [['sDepth', 'vDepth', 'depthiness'], ['sSoft', 'vSoft', 'soften'], ['sFocus', 'vFocus', 'focus'], ['sPop', 'vPop', 'pop'], ['sBokeh', 'vBokeh', 'bokeh']];
 let lastRaw = null, depthShown = '', depthTimer = null;
@@ -701,14 +738,14 @@ const SWAYNAME = { off: 'no sway', subtle: 'a subtle sway', gentle: 'a gentle sw
 $('edSway').onchange = () => {
   const v = $('edSway').value;
   post('/api/go/sway', { digest: edDigest, level: v || null })
-    .then(() => addMsg((v ? `This photo now has ${SWAYNAME[v]} on the Go` : `This photo follows the slideshow's sway (${SWAYNAME[S.go.sway || 'off']})`) +
+    .then(() => addMsg((v ? `This photo now has ${SWAYNAME[v]} on the ${LG()}` : `This photo follows the slideshow's sway (${SWAYNAME[S.go.sway || 'off']})`) +
       ' (applies at once, no Apply needed; the photo slowly swings left and right, best seen on a photo with a near subject)'));
 };
 $('gosway').onchange = () => {
   const v = $('gosway').value;
   const g = S.go, cur = g.index !== null ? g.playlist[g.index] : null, own = cur && (g.sways || {})[cur.digest];
   post('/api/go/sway', { level: v }).then(() => addMsg(`Slideshow sway: ${v === 'off' ? 'off (photos stay still)' : v + ' (applies at once, no Apply needed)'}` +
-    (own ? `. The photo on the Go now has its own sway (${own}, set in Adjust), so it keeps that: set Adjust → Sway to "Slideshow's" to follow this.` : '')));
+    (own ? `. The photo on the ${LG()} now has its own sway (${own}, set in Adjust), so it keeps that: set Adjust → Sway to "Slideshow's" to follow this.` : '')));
 };
 function drawBoosts() {
   const box = $('cropbox'), img = $('edphoto');
@@ -784,7 +821,7 @@ function renderEditor() {
   $('vCut').textContent = +$('sCut').value >= 255 ? '255 (none)' : $('sCut').value;
   if (cur.from !== 'quilt') showDepth(cur.status === 'ready');
   drawCrop();
-  $('edname').textContent = cur.name + (cur.custom ? ' · own settings' : ' · Go defaults');
+  $('edname').textContent = cur.name + (cur.custom ? ' · own settings' : ' · defaults');
   $('edname').title = cur.source;
   const FROM = { quilt: 'Looking Glass quilt (finished views)', rgbd: 'depth from the RGB-D file', 'photo+depth': 'photo + its depth file', samsung: 'Samsung Portrait photo + its stored depth', photo: 'photo, depth from our model' };
   const isQ = cur.from === 'quilt';
@@ -795,7 +832,7 @@ function renderEditor() {
     (isQ && !cur.canDepth ? ' <span class="muted">(depth settings don\'t apply)</span>' : '') +
     (['rgbd', 'photo+depth', 'samsung'].includes(cur.from) && cur.hasPhoto ? ' <button data-src="model" title="compute the depth with our model from the original photo instead of using the depth file">Use our depth model</button>' : '') +
     (cur.from === 'photo' && cur.hasDepthFile ? ' <button data-src="auto" title="use the depth file next to the photo, or the depth the Samsung camera stored in it">Use the depth file</button>' : '') +
-    (!isQ && cur.hasQuilt ? ' <button data-src="quilt" title="experimental: Looking Glass\'s finished views (our quilt reader still looks wrong on the Go)">Try the quilt (experimental)</button>' : '');
+    (!isQ && cur.hasQuilt ? ' <button data-src="quilt" title="experimental: Looking Glass\'s finished views (our quilt reader still looks wrong on the Looking Glass)">Try the quilt (experimental)</button>' : '');
   if ($('edsrc').dataset.html !== srcHtml) { $('edsrc').innerHTML = srcHtml; $('edsrc').dataset.html = srcHtml; }
   for (const [s, v, k] of SL) {
     if (sync && document.activeElement !== $(s)) $(s).value = cur.settings[k];
@@ -816,12 +853,12 @@ function renderEditor() {
   $('edapply').hidden = $('autoupd').checked;
   $('edapply').disabled = !unapplied;
   $('edcmp').classList.toggle('on', !!g.compare);
-  $('edcmp').textContent = g.compare ? 'The Go shows the DEFAULT · click to go back to your edit' : 'Compare with default on the Go';
-  $('edstat').textContent = g.compare ? 'The Go shows the DEFAULT version (click the yellow button to go back)'
-    : busy ? (cur.status === 'error' ? 'Error: ' + (cur.error || '') : 'Updating the Go… (it keeps the previous version until the new one is ready)')
-    : unapplied ? 'Changes not applied yet: press "Apply to Go"'
+  $('edcmp').textContent = g.compare ? `The ${LG()} shows the DEFAULT · click to go back to your edit` : 'Compare with default';
+  $('edstat').textContent = g.compare ? `The ${LG()} shows the DEFAULT version (click the yellow button to go back)`
+    : busy ? (cur.status === 'error' ? 'Error: ' + (cur.error || '') : `Updating the ${LG()}… (it keeps the previous version until the new one is ready)`)
+    : unapplied ? 'Changes not applied yet: press "Apply"'
     : cur.status === 'error' ? 'Error: ' + (cur.error || '')
-    : cur.shown ? '✓ On the Go since ' + (g.shownAt || '') : g.open ? 'Ready' : 'Ready (the Go window is closed)';
+    : cur.shown ? `✓ On the ${LG()} since ` + (g.shownAt || '') : g.open ? 'Ready' : `Ready (the ${LG()} window is closed)`;
 }
 function sendSettings(force) {
   clearTimeout(edTimer);
@@ -858,7 +895,7 @@ $('edClick').value = localStorage.getItem('edClick') || 'sharp';
 $('edClick').onchange = () => localStorage.setItem('edClick', $('edClick').value);
 $('edvcopy').onclick = async () => {
   const r = await post('/api/go/vcopy', { digest: edDigest });
-  addMsg(r.error || 'Virtual copy added after the original and shown on the Go: give it its own crop/settings here');
+  addMsg(r.error || 'Virtual copy added after the original and shown live: give it its own crop/settings here');
 };
 $('sZoom').oninput = () => { $('vZoom').textContent = (+$('sZoom').value).toFixed(2) + '×'; drawCrop(); sendSettings(); };
 $('edreset').onclick = () => { edPending = Date.now(); post('/api/go/settings', { digest: edDigest, reset: true }); };
@@ -1157,7 +1194,7 @@ function brItems(r) {
     badges: (p.digest && open.has(p.digest) ? '<span class="chip ready" title="already in the open playlist">✓ in list</span>' : '') +
             (p.kind === 'rgbd' ? '<span class="chip" title="an RGB-D file (photo | depth)">RGB-D</span>' : p.depth ? '<span class="chip" title="has a depth file next to it">D</span>' : '') +
             (p.quilt ? '<span class="chip" title="has a Looking Glass quilt next to it">Q</span>' : '') +
-            (p.goFrame ? '<span class="chip ready" title="its Go frame is ready on this PC: shows on the Go instantly">Go ✓</span>' : '') +
+            (p.goFrame ? '<span class="chip ready" title="its frame for the Looking Glass is ready on this PC: shows instantly">Live ✓</span>' : '') +
             (p.portrait ? '<span class="chip ready" title="a Portrait video of it is ready on this PC (Converted → For the Portrait)">Portrait ✓</span>' : '') }));
 }
 let brSeq = 0;
@@ -1204,8 +1241,8 @@ function renderPlGallery() {
   const p = selList(); if (!p || $('plgal').hidden) return;
   const g = S.go, isAct = p.id === g.active, cur = isAct && g.index !== null && g.playlist[g.index] ? g.playlist[g.index].digest : null;
   plG.set(p.items.map((d, i) => ({ key: d, name: g.names[d] || d, thumb: '/api/thumb?d=' + d, cls: d === cur ? 'cur' : '',
-    title: (g.names[d] || d) + '\ndrag to move (with the other selected photos)' + (isAct ? '; double-click: show on the Go and adjust' : ''),
-    badges: `<span class="chip">${i + 1}</span>` + (d.includes('-v') ? `<span class="chip dev" title="virtual copy ${d.split('-v')[1]}: same file, its own settings">⧉${d.split('-v')[1]}</span>` : '') + (d === cur ? '<span class="chip ready" title="on the Go now">▶ now</span>' : '') +
+    title: (g.names[d] || d) + '\ndrag to move (with the other selected photos)' + (isAct ? '; double-click: show live and adjust' : ''),
+    badges: `<span class="chip">${i + 1}</span>` + (d.includes('-v') ? `<span class="chip dev" title="virtual copy ${d.split('-v')[1]}: same file, its own settings">⧉${d.split('-v')[1]}</span>` : '') + (d === cur ? '<span class="chip ready" title="shown live now">▶ now</span>' : '') +
             (g.durations[d] ? `<span class="chip dev" title="its own display time (set in Adjust)">${g.durations[d]} s</span>` : '') +
             ((g.sways || {})[d] ? `<span class="chip dev" title="its own sway: ${g.sways[d]} (set in Adjust)">${g.sways[d] === 'off' ? '⏸' : g.sways[d] === 'strong' ? '〰〰' : g.sways[d] === 'subtle' ? '∿' : '〰'}</span>` : '') })),
     `<b>${esc(p.name)}</b> <span class="muted">· drag photos to reorder</span>`);
@@ -1239,12 +1276,12 @@ async function loadGoGallery() {
     $('cvcount').textContent = r.items.length;
     cvG.set(r.items.map(it => ({ key: it.digest, path: it.path, exists: it.exists, name: it.name, title: it.path + (it.lists.length ? '\nin: ' + it.lists.join(', ') : '\nin no playlist'),
       thumb: '/api/thumb?d=' + it.digest,
-      badges: (it.frame ? '<span class="chip ready" title="its Go frame is ready on this PC: shows instantly">Go ✓</span>' : '<span class="chip" title="no Go frame yet: made when its playlist plays on the Go">Go –</span>') +
+      badges: (it.frame ? '<span class="chip ready" title="its frame for the Looking Glass is ready on this PC: shows instantly">Live ✓</span>' : '<span class="chip" title="no frame yet: made when its playlist plays live">Live –</span>') +
               (it.depth ? '<span class="chip" title="depth ready (a depth/RGB-D file, or computed by our model)">D</span>' : '') +
-              (it.custom ? '<span class="chip dev" title="has its own Go settings (Adjust)">edited</span>' : '') +
+              (it.custom ? '<span class="chip dev" title="has its own settings (Adjust)">edited</span>' : '') +
               (it.exists ? '' : '<span class="chip error" title="the photo file is no longer there">missing</span>') +
               (it.lists.length ? `<span class="chip" title="in: ${esc(it.lists.join(', '))}">${it.lists.length} list${it.lists.length > 1 ? 's' : ''}</span>` : '') })),
-      `${r.items.length} photo(s) known for the Go` + (r.serial ? ` · frames for ${esc(r.serial)}` : ''));
+      `${r.items.length} photo(s) in your playlists` + (r.serial ? ` · frames for ${esc(r.serial)}` : ''));
   } catch (e) { /* the next poll tries again */ }
   cvTimer = setTimeout(loadGoGallery, 5000);
 }

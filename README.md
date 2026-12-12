@@ -1,16 +1,16 @@
 # Holodeck for Looking Glass - A Portable App to Make Holograms and Display in Tethered mode
 
-**A portable Windows desktop app that turns your ordinary photos into holograms on a [Looking Glass](https://lookingglassfactory.com/) display: the Looking Glass Go (and, experimentally, the Looking Glass Portrait). It drives the Looking Glass hardware plugged into your PC as an extended display/monitor.** It runs entirely offline: your photos are never uploaded anywhere.
+**A portable Windows desktop app that turns your ordinary photos into holograms on a [Looking Glass](https://lookingglassfactory.com/) display: the Looking Glass Go and the Looking Glass Portrait. It drives the Looking Glass hardware plugged into your PC as an extended display/monitor.** It runs entirely offline: your photos are never uploaded anywhere.
 
 > Unofficial. Not affiliated with, endorsed or supported by Looking Glass Factory. "Looking Glass" is their trademark and is used here only to say which displays this works with.
 
 ## What it does
 
 - Estimates depth for any photo with a local AI model ([Depth Anything V2](https://github.com/DepthAnything/Depth-Anything-V2)), or uses depth you already have: RGB-D files, `_depth` files, and **Samsung Portrait / Live Focus photos** (the depth the phone stored, with or without its background blur).
-- Renders each photo for **your** Go's lens (read from its calibration) and plays **playlists** full screen on the Go, tethered to the PC. The Go's own Next / Play / Previous buttons work.
-- **Adjust per photo**, live on the Go: depth strength, edge softening, the still point, a **refocus blur**, region depth boost, crop or **stretch to fit**, invert depth, display time, **sway** (the picture slowly swings as if you moved your head), and **virtual copies** (one photo several times with different crops or settings).
-- **Pack for playback:** a playlist as a self-contained folder that plays on any Windows PC with your Go, with nothing to install.
-- Looking Glass Portrait (experimental): converts playlists to its video format and copies them onto it.
+- Renders each photo for **your** unit's lens (read from its calibration) and plays **playlists** full screen on the Go or the Portrait, tethered to the PC. The device's own Next / Play / Previous buttons work.
+- **Adjust per photo**, live on the device: depth strength, edge softening, the still point, a **refocus blur**, region depth boost, crop or **stretch to fit**, invert depth, display time, **sway** (the picture slowly swings as if you moved your head), and **virtual copies** (one photo several times with different crops or settings).
+- **Pack for playback:** a playlist as a self-contained folder that plays on any Windows PC with your Looking Glass, with nothing to install.
+- Looking Glass Portrait standalone (experimental): converts playlists to its video format and copies them onto it; lists the videos already on it, with thumbnails.
 - Command-line tools: depth maps / RGB-D files for folders of photos, and Samsung Portrait photos to RGB-D.
 
 The app runs a small local web page as its control panel (in your browser, on `127.0.0.1` only, behind a per-start secret link); the holograms themselves are shown on the Looking Glass.
@@ -18,7 +18,7 @@ The app runs a small local web page as its control panel (in your browser, on `1
 ## Requirements
 
 - Windows 10 or 11, 64-bit. About 1.5 GB of disk for the runtime and model.
-- A Looking Glass Go connected by USB-C (it appears as a second display). The Portrait works over its USB drive.
+- A Looking Glass Go connected by USB-C, or a Looking Glass Portrait connected by HDMI plus its USB cable (either appears as a second display). The Portrait's standalone mode needs only its USB cable.
 - Any CPU works; an Intel GPU (via OpenVINO) or an NVIDIA GPU makes depth faster. AMD GPUs run on the CPU.
 
 ## Install
@@ -32,8 +32,8 @@ Offline PC: run `setup.bat` on an online PC, then copy the whole folder.
 ## Use
 
 1. *Add photos*: paste a folder path (or *Pick folder…*), **Browse**, select, **Add selected**.
-2. *Playlists*: **▶ Play on Go**. The first time, each photo takes a few seconds to prepare; after that switching is instant.
-3. *Adjust*: tune the photo that is on the Go.
+2. *Playlists*: **▶ Play live**. The first time, each photo takes a few seconds to prepare; after that switching is instant.
+3. *Adjust*: tune the photo that is on the Looking Glass.
 
 The full guide is [docs/usage.md](docs/usage.md).
 

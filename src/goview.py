@@ -200,6 +200,8 @@ def move_to_primary(title_prefix, timeout=20):
 
 _class_lock = threading.Lock()
 _class_done = False
+STEP_BITS = 4
+STEPS = 1 << STEP_BITS          # sway: blended frames per pixel of shift (8 looked stepped at ±1 px)
 
 
 def _hshift(img, n):
@@ -223,7 +225,7 @@ class Viewer:
         self.on_key = on_key
         self.close_on_click = close_on_click
         self.hwnd = None
-        self.frame = None            # BGR, contiguous, rows padded to 4 bytes
+        self.frame = None            # (BGRX array, width, height, dx), see _prep
         self.lock = threading.Lock()
         self.thread = None
         self.base = None             # the still frame (BGR) the sway moves
@@ -272,33 +274,33 @@ class Viewer:
                 if base is not None and last is not None:
                     self._show(base)                         # back to the still frame
                 return
-            if blends.get('id') is not base:                 # new photo: all 8 blends first (~1 s), so the
+            if blends.get('id') is not base:                 # new photo: all blends first (~2 s), so the
                 blends = {'id': base, 0: self._prep(base)}  # swing never stalls halfway
                 b = _hshift(base, 1).astype(np.uint16)
                 a = base.astype(np.uint16)
-                for q in range(1, 8):                        # base moved q/8 px right
-                    blends[q] = self._prep(((a * (8 - q) + b * q + 4) >> 3).astype(np.uint8))
+                for q in range(1, STEPS):                    # base moved q/STEPS px right
+                    blends[q] = self._prep(((a * (STEPS - q) + b * q + STEPS // 2) >> STEP_BITS).astype(np.uint8))
                 del a, b
                 t0 = time.time()                             # start from the middle, smoothly
                 continue
             s = amp * math.sin(2 * math.pi * (time.time() - t0) / period)
             n = math.floor(s)
-            q = round((s - n) * 8)                           # 8 blend steps between whole-pixel shifts
-            if q == 8:
+            q = round((s - n) * STEPS)                       # blend steps between whole-pixel shifts
+            if q == STEPS:
                 n, q = n + 1, 0
             if (n, q, id(base)) != last:
                 last = (n, q, id(base))
                 self._put(blends[q], n)                      # the whole pixels: drawn n px to the right
-            time.sleep(0.05)
+            time.sleep(0.03)
 
     @staticmethod
     def _prep(bgr):
+        """32-bit BGRX: drawn ~9x faster than 24-bit (no per-paint format conversion), which sway needs."""
         import numpy as np
-        stride = (bgr.shape[1] * 3 + 3) & ~3
-        flat = bgr.reshape(bgr.shape[0], -1)
-        if stride != flat.shape[1]:
-            flat = np.pad(flat, ((0, 0), (0, stride - flat.shape[1])))
-        return (np.ascontiguousarray(flat), bgr.shape[1], bgr.shape[0])
+        h, w = bgr.shape[:2]
+        out = np.zeros((h, w, 4), np.uint8)
+        out[..., :3] = bgr
+        return (out, w, h)
 
     def _put(self, prepared, dx=0):
         with self.lock:
@@ -318,7 +320,7 @@ class Viewer:
             gdi32.PatBlt(hdc, 0, 0, 10000, 10000, 0x00000042)   # BLACKNESS
         else:
             buf, fw, fh, dx = f
-            bih = BITMAPINFOHEADER(ctypes.sizeof(BITMAPINFOHEADER), fw, -fh, 1, 24, 0)
+            bih = BITMAPINFOHEADER(ctypes.sizeof(BITMAPINFOHEADER), fw, -fh, 1, 32, 0)
             gdi32.SetDIBitsToDevice(hdc, dx, 0, fw, fh, 0, 0, 0, fh,
                                     buf.ctypes.data_as(ctypes.c_void_p), ctypes.byref(bih), 0)
             if dx > 0:                                          # the strip the shift uncovered

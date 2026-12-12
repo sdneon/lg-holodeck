@@ -37,6 +37,8 @@ GO_DEFAULTS = {'model': paths.MODEL, 'depthiness': 0.12, 'soften': 0.03, 'focus'
                'pop': 0.0,                 # local depth contrast (holo.pop): lifts small subjects off the ground
                'near': 1.0,                # depth that counts as the front (holo.limit_near); 1 = as computed
                'boosts': []}               # region depth boosts: [{'box': [x0,y0,x1,y1] fractions, 'amount': a}]
+# tethered on the Portrait: its standalone videos' depth
+PORTRAIT_TETHER_DEFAULTS = dict(GO_DEFAULTS, depthiness=DEFAULTS['depthiness'])
 
 
 import sources  # noqa: E402
@@ -507,6 +509,71 @@ class App:
         self.rescan(quiet=True)
         self.log('applied: %d in playlist, %d copied, %.1fs' % (len(wanted), len(plan['copy']), time.time() - t0))
 
+    # ---- videos already on the Portrait: thumbnails, and showing one live -------------------
+    def dev_frame(self, name):
+        """The native frame of a video on the connected Portrait (cached; the drive is only read).
+        Studio's videos double each column (3072 coded for 1536), so pairs are averaged back."""
+        import subprocess, numpy as np, holo
+        from PIL import Image
+        dev = self.device
+        if not dev or name not in dev['files'] or not name.endswith(device.SUFFIX):
+            raise RuntimeError('not a video on the connected Portrait')
+        key = hashlib.sha1(('%s|%d' % (name, dev['files'][name])).encode()).hexdigest()[:16]
+        out = os.path.join(LIB, 'devframes', dev['serial'], key + '.png')
+        if os.path.exists(out):
+            return out, key
+        w, h = int(dev['calib']['screenW']), int(dev['calib']['screenH'])
+        sem = self.__dict__.setdefault('_dev_sem', threading.Semaphore(2))   # a list of thumbnails: 2 decodes at a time
+        with sem:
+            if os.path.exists(out):
+                return out, key
+            r = subprocess.run([holo.FFMPEG, '-hide_banner', '-loglevel', 'error', '-ss', '0.5', '-i', os.path.join(dev['root'], name),
+                            '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'],
+                           capture_output=True, creationflags=0x08000000)
+        raw = r.stdout
+        if r.returncode or len(raw) not in (2 * w * h * 3, w * h * 3):
+            raise RuntimeError('could not read a frame of %s (%s)' % (name, (r.stderr or b'').decode(errors='replace').strip()[-200:]))
+        a = np.frombuffer(raw, np.uint8).reshape(h, -1, 3)
+        if a.shape[1] == 2 * w:
+            a = ((a[:, 0::2].astype(np.uint16) + a[:, 1::2]) // 2).astype(np.uint8)
+        os.makedirs(os.path.dirname(out), exist_ok=True)
+        tmp = '%s.%d.tmp.png' % (out, threading.get_ident())
+        Image.fromarray(a).save(tmp, compress_level=1)
+        os.replace(tmp, out)
+        return out, key
+
+    def dev_thumb(self, name):
+        """A thumbnail of a Portrait video: the centre view picked out of its interleaved frame."""
+        import numpy as np, holo
+        from PIL import Image
+        frame, key = self.dev_frame(name)
+        out = os.path.join(LIB, 'thumbs', 'dv_%s.jpg' % key)
+        if not os.path.exists(out):
+            a = np.asarray(Image.open(frame).convert('RGB'), np.float32)
+            z = holo.view_phase(self.device['calib'])
+            m = (np.abs(z - 0.5) < 0.03).astype(np.float32)   # sub-pixels seen from straight ahead
+            b = 8
+            h, w = (a.shape[0] // b) * b, (a.shape[1] // b) * b
+            num = (a[:h, :w] * m[:h, :w]).reshape(h // b, b, w // b, b, 3).sum((1, 3))
+            den = m[:h, :w].reshape(h // b, b, w // b, b, 3).sum((1, 3))
+            im = Image.fromarray(np.clip(num / np.maximum(den, 1), 0, 255).astype(np.uint8))
+            tmp = '%s.%d.tmp.jpg' % (out, threading.get_ident())
+            im.save(tmp, quality=85)
+            os.replace(tmp, out)
+        return out
+
+    def dev_show(self, name):
+        """Show a video already on the Portrait (its first frame) in the live window; the slideshow pauses."""
+        if not (self.go and self.device and self.go['serial'] == self.device['serial']):
+            return 'show it live: the Portrait must be connected as a display (HDMI) too'
+        if not self.viewer.is_open:
+            self.go_open(True)
+        frame, _ = self.dev_frame(name)
+        with self.lock:
+            self.show.update(playing=False, dev=frame)
+        self.go_display()
+        self.log('showing %s from the Portrait (the slideshow is paused; step or play to go back)' % device.source_name(name))
+
     def delete_parked(self, name):
         p = self.portrait()
         if not p:
@@ -573,22 +640,44 @@ class App:
             json_save(self.go_path, dict(self.go_cfg, sources={d: path_store(p) for d, p in self.go_cfg['sources'].items()}))
 
     def go_serial(self):
-        """The connected Go, else the one Go calibration seen before (frames can be made unplugged)."""
+        """The connected display (Go or Portrait), else the last one tethered, else the one Go
+        calibration seen before (frames can be made unplugged)."""
         if self.go:
             return self.go['serial']
-        gos = [s for s, c in self.calibs().items() if not device.is_portrait_calib(c)]
+        cals = self.calibs()
+        if self.go_cfg.get('last') in cals:
+            return self.go_cfg['last']
+        gos = [s for s, c in cals.items() if not device.is_portrait_calib(c)]
         return gos[0] if len(gos) == 1 else None
+
+    def go_kind(self, serial=None):
+        """'portrait' | 'go' for a tethered serial (the calibration's screen size)."""
+        serial = serial or self.go_serial()
+        kinds = self.__dict__.setdefault('_kinds', {})
+        if serial and serial not in kinds:
+            c = self.calibs().get(serial)
+            if c is None:
+                return 'go'
+            kinds[serial] = 'portrait' if device.is_portrait_calib(c) else 'go'
+        return kinds.get(serial, 'go')
+
+    def go_devname(self, serial=None):
+        return 'Portrait' if self.go_kind(serial) == 'portrait' else 'Go'
+
+    def go_defaults(self, serial=None):
+        return PORTRAIT_TETHER_DEFAULTS if self.go_kind(serial) == 'portrait' else GO_DEFAULTS
 
     def go_rescan(self):
         import goview
         found = None
-        for root in device.calib_roots():
-            if device.is_portrait(root):
-                continue
+        roots = device.calib_roots()
+        roots.sort(key=device.is_portrait)          # both plugged in: the Go first
+        for root in roots:
             c = device.read_calib(os.path.join(root, device.CALIB))
             rect = goview.find_monitor(int(c['screenW']), int(c['screenH']))
             if rect and c.get('serial'):
-                found = {'serial': c['serial'], 'root': root, 'rect': rect}
+                found = {'serial': c['serial'], 'root': root, 'rect': rect,
+                         'kind': 'portrait' if device.is_portrait_calib(c) else 'go'}
                 path = os.path.join(LIB, 'calib', c['serial'] + '.json')
                 if not os.path.exists(path):
                     with open(path, 'w', encoding='utf-8') as f:
@@ -597,20 +686,28 @@ class App:
                 break
         was = self.go
         if not found and was:
-            # the Go's USB link can blink for a few seconds; 3 misses = gone
+            # the USB link can blink for a few seconds; 3 misses = gone
             self.go_misses = getattr(self, 'go_misses', 0) + 1
             if self.go_misses < 3:
                 return
         self.go_misses = 0
+        if found and was and found['serial'] != was['serial']:
+            self.log('%s disconnected' % self.go_devname(was['serial']))
+            self.viewer.close()
+            was = None
         self.go = found
         if found and not was:
-            self.log('Go %s found: display at %d,%d (%dx%d)' % ((found['serial'],) + tuple(found['rect'])))
+            name = self.go_devname(found['serial'])
+            self.log('%s %s found: display at %d,%d (%dx%d)' % ((name, found['serial']) + tuple(found['rect'])))
+            if self.go_cfg.get('last') != found['serial']:
+                self.go_cfg['last'] = found['serial']
+                self.go_save()
             self.go_queue_all()
             if self.resume.get('open') and not self.viewer.is_open:
-                self.log('resuming the slideshow on the Go at photo %d' % (self.show['index'] + 1))
+                self.log('resuming the slideshow on the %s at photo %d' % (name, self.show['index'] + 1))
                 self.go_open(True)
         elif was and not found:
-            self.log('Go disconnected')
+            self.log('%s disconnected' % self.go_devname(was['serial']))
             self.viewer.close()
 
     # ---- playlists (on this PC) --------------------------------------------------------------
@@ -687,14 +784,15 @@ class App:
         self.log('"%s" for the Portrait: %d video(s), converting the missing ones' % (p['name'], len(mp4s)))
         return mp4s, None
 
-    def go_settings(self, digest):
-        return dict(GO_DEFAULTS, **self.go_cfg.get('settings', {}).get(digest, {}))
+    def go_settings(self, digest, serial=None):
+        return dict(self.go_defaults(serial), **self.go_cfg.get('settings', {}).get(digest, {}))
 
     def go_frame(self, digest, serial=None, defaults=False):
         serial = serial or self.go_serial()
-        s = dict(GO_DEFAULTS) if defaults else self.go_settings(digest)
+        base = self.go_defaults(serial)
+        s = dict(base) if defaults else self.go_settings(digest, serial)
         for k in ('crop', 'fit', 'invert', 'sharp', 'bokeh', 'sharpat', 'pop', 'near', 'boosts'):  # added later: at their defaults, older frames stay valid
-            if s[k] == GO_DEFAULTS[k]:
+            if s[k] == base[k]:
                 del s[k]
         src = self.go_cfg['sources'].get(digest)
         route = src and self.kind(src, s.pop('source', 'auto'))
@@ -729,7 +827,7 @@ class App:
             self.go_busy = digest
             t0 = time.time()
             try:
-                s = self.go_settings(digest)
+                s = self.go_settings(digest, serial)
                 calib = self.calibs()[serial]
                 src = self.go_cfg['sources'][digest]
                 if self.kind(src, s.get('source', 'auto')) == 'quilt':
@@ -936,6 +1034,7 @@ class App:
                 if not cur:
                     all_.pop(digest, None)
             self.show['playing'] = False             # editing pauses the slideshow
+            self.show['dev'] = None
         self.go_save()
         if self.go_current() != digest and digest in self.go_list():
             self.go_nav(self.go_list().index(digest))
@@ -1022,6 +1121,14 @@ class App:
         d = self.go_current()
         if not self.viewer.is_open:
             return
+        dev = self.show.get('dev')                   # a video from the Portrait's own drive (dev_show)
+        if dev and os.path.exists(dev):
+            if self.show['shown'] != dev:
+                self.viewer.set_frame(np.asarray(Image.open(dev).convert('RGB')))
+                self.show['shown'] = dev
+                self.show['shownAt'] = time.strftime('%H:%M:%S')
+                self.viewer.set_motion(0.0, 5.0)
+            return
         if d is None:
             self.viewer.set_frame(np.zeros((8, 8, 3), np.uint8)); self.show['shown'] = None
             return
@@ -1048,6 +1155,7 @@ class App:
         if not n:
             return
         with self.lock:
+            self.show['dev'] = None                  # back to the slideshow
             if to == 'next':
                 self.show['index'] = (self.show['index'] + 1) % n
             elif to == 'prev':
@@ -1068,7 +1176,7 @@ class App:
             self.resume_saved = (dict(self.resume), time.time())
             return
         if not self.go:
-            raise RuntimeError('no Go connected (it must be switched on and plugged in)')
+            raise RuntimeError('no Go or Portrait display connected (switch it on; the Go over USB-C, the Portrait over HDMI + USB)')
         self.viewer.open(self.go['rect'])
         self.show['shown'] = None
         self.show['changed'] = time.time()
@@ -1251,7 +1359,10 @@ class App:
                 'lists': lists, 'active': self.go_cfg.get('active'), 'names': names,
                 'durations': self.go_cfg.get('durations', {}),
                 'sway': self.go_cfg.get('sway', 'off'), 'sways': self.go_cfg.get('sways', {}),
-                'defaults': GO_DEFAULTS, 'aspect': cal and cal['screenW'] / cal['screenH'],
+                'defaults': self.go_defaults(serial), 'aspect': cal and cal['screenW'] / cal['screenH'],
+                'devName': self.go_devname(serial) if serial else 'Go',
+                'devShown': bool(self.show.get('dev')),
+                'portraitLive': bool(self.go and self.device and self.go['serial'] == self.device['serial']),
                 'busyName': busy and os.path.basename(busy),
                 'open': self.viewer.is_open, 'index': self.show['index'] if pl else None,
                 'playing': self.show['playing'], 'queued': self.go_jobs.qsize(), 'busy': self.go_busy,
@@ -1366,7 +1477,7 @@ class App:
             return
         items = [d for d in p['items'] if d in self.go_cfg['sources']]
         name = re.sub(r'[<>:"/\\|?*]+', '_', p['name']).strip() or 'slideshow'
-        dest = os.path.join(parent, 'Holo Go - ' + name)
+        dest = os.path.join(parent, 'Holo %s - %s' % (self.go_devname(serial), name))
         try:
             self.pack_job = {'done': 0, 'total': len(items), 'name': p['name'], 'step': 'making missing Go frames'}
             for d in items:                              # frames first (the worker makes them)
@@ -1391,7 +1502,7 @@ class App:
             self.pack_job.update(step='copying', done=0)
             c = holo.load_calib(os.path.join(LIB, 'calib', serial + '.json'))
             pitch, _, _, _, w, h = holo.lens(c)
-            lines = ['# Holodeck pack of "%s" (%s, Go %s). Edit interval / sway here if you like.' % (p['name'], time.strftime('%Y-%m-%d'), serial),
+            lines = ['# Holodeck pack of "%s" (%s, %s %s). Edit interval / sway here if you like.' % (p['name'], time.strftime('%Y-%m-%d'), self.go_devname(serial), serial),
                      'width=%d' % w, 'height=%d' % h, 'interval=%g' % self.go_cfg['interval'],
                      'pxPerCone=%.4f' % (w / pitch), 'sway=%s' % self.go_cfg.get('sway', 'off')]
             n = 0
@@ -1406,7 +1517,7 @@ class App:
             with open(os.path.join(dest, 'show.txt'), 'w', encoding='utf-8', newline='\r\n') as f:
                 f.write('\n'.join(lines) + '\n')
             shutil.copyfile(os.path.join(HERE, 'goplayer.ps1'), os.path.join(dest, 'player.ps1'))
-            bat = ('@echo off\r\nrem Plays this slideshow full-screen on the Looking Glass Go (plugged in as a display).\r\n'
+            bat = ('@echo off\r\nrem Plays this slideshow full-screen on the Looking Glass (plugged in as a display).\r\n'
                    'start "" powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "%~dp0player.ps1" {}\r\n')
             with open(os.path.join(dest, 'Play.bat'), 'w', newline='') as f:
                 f.write(bat.format(''))
@@ -1612,6 +1723,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(404, {'error': 'not a browsed file'})
             with open(th, 'rb') as f:
                 return self.send(200, f.read(), 'image/jpeg')
+        if u.path == '/api/devthumb':
+            name = parse_qs(u.query).get('f', [''])[0]
+            try:
+                th = self.app.dev_thumb(name)
+            except (OSError, RuntimeError, ValueError) as e:
+                return self.send(404, {'error': str(e)})
+            with open(th, 'rb') as f:
+                return self.send(200, f.read(), 'image/jpeg')
         if u.path == '/api/thumb' and 'd' in parse_qs(u.query):
             d = parse_qs(u.query)['d'][0]
             if d not in self.app.go_cfg['sources']:
@@ -1740,6 +1859,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, {'ok': True, 'focus': f, 'raw': v})
         elif path == '/api/go/nav':
             a.go_nav(body.get('to', 'next'))
+        elif path == '/api/dev/show':
+            try:
+                err = a.dev_show(body.get('name', ''))
+            except (OSError, RuntimeError) as e:
+                err = str(e)
+            return self.send(200, {'error': err} if err else {'ok': True})
         elif path == '/api/go/play':
             if 'interval' in body:
                 a.go_cfg['interval'] = max(2, float(body['interval'])); a.go_save()
