@@ -24,6 +24,8 @@ import device  # noqa: E402
 import paths  # noqa: E402
 
 LIB = paths.LIBRARY
+PICK_TIMEOUT = 600                                # s a folder dialog may stay open before it is closed
+UPLOAD_MAX = 300 << 20                            # bytes: the largest photo accepted by drag and drop
 PHOTO_EXT = ('.jpg', '.jpeg', '.png', '.webp')
 DEFAULTS = {'model': paths.MODEL, 'depthiness': 0.2, 'focus': 0.5}   # model: config.json (autotune.bat)
 # the Go's settings, chosen by eye on a Go (holo.GO_DEPTHINESS / GO_SOFTEN)
@@ -106,6 +108,13 @@ class App:
         os.makedirs(os.path.join(LIB, 'calib'), exist_ok=True)
         os.makedirs(os.path.join(LIB, 'depth'), exist_ok=True)
         self.model_lock = threading.Lock()
+        self._pick_lock = threading.Lock()        # one folder dialog at a time
+        self.render_busy = None                   # digest whose still effect is being made
+        try:                                      # the opt-in graphics card (Settings), before onnxruntime loads
+            import gpu
+            self.log('graphics card (DirectML): %s' % ('on: depth and face effects use it' if gpu.activate() else gpu.why))
+        except Exception as e:  # noqa: BLE001
+            self.log('graphics card check failed: %r' % e)
         self.go_init()
         self.index_path = os.path.join(LIB, 'index.json')
         try:
@@ -125,6 +134,7 @@ class App:
         threading.Thread(target=self.go_ticker, daemon=True).start()
         threading.Thread(target=self.warm_up, daemon=True).start()
         threading.Thread(target=self.loop_worker, daemon=True).start()
+        threading.Thread(target=self.drop_turned_twice, daemon=True).start()
 
     def warm_up(self):
         """Load the depth model and compile it for the region-boost input shape in the background,
@@ -258,6 +268,12 @@ class App:
             if lp:                                # a loop effect: its own video, named by effect + settings
                 st, ex = os.path.splitext(name)
                 name = '%s [%s %s]%s' % (st, lp['name'], hashlib.sha1(json.dumps(lp['params'], sort_keys=True).encode()).hexdigest()[:4], ex)
+            rf = settings.get('render')
+            if rf:                                # a still effect: likewise (e.g. "[expression Smile 3f2a]")
+                st, ex = os.path.splitext(name)
+                label = re.sub(r'[^\w -]+', '', str((rf.get('params') or {}).get('expression', '')))[:20]
+                name = '%s [%s%s %s]%s' % (st, rf['name'], ' ' + label if label else '',
+                                          hashlib.sha1(json.dumps(rf['params'], sort_keys=True).encode()).hexdigest()[:4], ex)
             self.items[iid] = {'id': iid, 'name': name, 'source': path, 'digest': digest, 'serial': serial,
                                'settings': settings, 'status': 'queued', 'error': None, 'added': time.time(),
                                'mp4': name + device.SUFFIX, 'size': 0, 'seconds': None}
@@ -270,6 +286,8 @@ class App:
         k = [digest, serial, settings['model'], round(settings['depthiness'], 4), round(settings['focus'], 3)]
         if settings.get('loop'):                     # only loop items carry it: older ids stay the same
             k.append(settings['loop'])
+        if settings.get('render'):                   # likewise a still effect
+            k.append({'render': settings['render']})
         key = json.dumps(k, sort_keys=True)
         return hashlib.sha1(key.encode()).hexdigest()[:16]
 
@@ -346,7 +364,7 @@ class App:
         from PIL import Image, ImageOps
         sib = self.sib_of(source)
         if sib['photo']:
-            return ImageOps.exif_transpose(Image.open(sib['photo'])).convert('RGB')
+            return sources.upright(Image.open(sib['photo'])).convert('RGB')
         if sib['rgbd']:
             im = Image.open(sib['rgbd']).convert('RGB')
             return im.crop((0, 0, im.width // 2, im.height))
@@ -373,13 +391,13 @@ class App:
         if sib.get('samsung'):
             photo, sdepth = sources.samsung_read(sib['samsung'])     # unblurred
             if not sharp:
-                shown = ImageOps.exif_transpose(Image.open(sib['samsung'])).convert('RGB')
+                shown = sources.upright(Image.open(sib['samsung'])).convert('RGB')
                 if shown.size != photo.size:
                     shown = shown.resize(photo.size, Image.LANCZOS)
             if route == 'samsung':
                 return shown or photo, sdepth
         else:
-            photo = ImageOps.exif_transpose(Image.open(sib['photo'])).convert('RGB')
+            photo = sources.upright(Image.open(sib['photo'])).convert('RGB')
         if route == 'photo+depth':
             return shown or photo, Image.open(sib['depth']).convert('L').resize(photo.size, Image.BILINEAR)
         path = os.path.join(LIB, 'depth', '%s_%s.png' % (base_digest(digest), model))
@@ -469,6 +487,8 @@ class App:
         else:
             self.step(it, 'depth')
             photo, depth = self.depth_for(it['source'], it['digest'], s['model'])
+            if s.get('render'):
+                photo, depth = self.portrait_render_fx(it, photo, depth, calib)
             self.step(it, 'render')
             Image.fromarray(holo.render(photo, depth, calib, s['depthiness'], s['focus'])).save(frame)
             it['from'] = self.kind(it['source'], 'depth')
@@ -480,6 +500,25 @@ class App:
             it.update(status='ready', error=None, size=os.path.getsize(self.video(it)), seconds=round(time.time() - t0, 1))
         self.save()
         self.log('converted %s in %.1fs (%.1f MB)' % (it['name'], it['seconds'], it['size'] / 1e6))
+
+    def portrait_render_fx(self, it, photo, depth, calib):
+        """A Portrait item's still effect (expression) on its photo, fitted to the Portrait's screen first
+        (as on the tethered display). Raises if the effect can't run here (the item shows the error)."""
+        import holo
+        rf = it['settings']['render']
+        mod = effects.get(rf.get('name'))
+        if not mod or mod.EFFECT['kind'] != 'render':
+            raise RuntimeError('still effect %s not found' % rf.get('name'))
+        ok, why = effects.available(rf['name'])
+        if not ok:
+            raise RuntimeError('%s: %s' % (mod.EFFECT['label'], why))
+        w, h = int(calib['screenW']), int(calib['screenH'])
+        photo, depth = holo.fit_image(photo.convert('RGB'), w, h), holo.fit_image(depth.convert('L'), w, h)
+        self.step(it, mod.EFFECT['label'])
+        r = mod.apply(photo, depth, effects.clean(rf['name'], rf.get('params')), dict(self.fx_ctx(it['serial']), digest=it['digest']))
+        if len(r) > 2 and r[2]:
+            self.log('%s for %s: %s' % (mod.EFFECT['label'], it['name'], r[2]))
+        return r[0], r[1]
 
     def convert_loop(self, it, calib):
         """A Portrait video that loops a loop effect: the effect's frames, each rendered, encoded as a sequence."""
@@ -496,6 +535,8 @@ class App:
         photo, depth = self.depth_for(it['source'], it['digest'], s['model'])
         w, h = int(calib['screenW']), int(calib['screenH'])
         photo, depth = holo.fit_image(photo.convert('RGB'), w, h), holo.fit_image(depth.convert('L'), w, h)
+        if s.get('render'):                          # a still effect first: the loop starts from it
+            photo, depth = self.portrait_render_fx(it, photo, depth, calib)
         self.step(it, mod.EFFECT['label'])
         pairs = mod.frames(photo, depth, params, dict(self.fx_ctx(it['serial']), digest=it['digest']))
         tmp = os.path.join(LIB, 'videos', it['id'] + '.loop')
@@ -725,6 +766,50 @@ class App:
                 json_save(self.resume_path, self.resume)
             self.resume_saved = (dict(self.resume), time.time())
 
+    TURN_CHECK = 1           # bump to check every known photo again for orientation fixes
+
+    def drop_turned_twice(self):
+        """Once (go_cfg 'turn_check'): photos whose pixels an editor turned but whose camera tag still says
+        'turn' (sources.turned_already) were shown turned twice before r163. Their cached depth maps,
+        thumbnails, frames, loops and still effects are removed, then remade upright as needed."""
+        if self.go_cfg.get('turn_check', 0) >= self.TURN_CHECK:
+            return
+        from PIL import Image
+        try:
+            bad = {}
+            for d, src in list(self.go_cfg['sources'].items()):
+                try:
+                    if sources.kind_of(src) == 'photo':
+                        with Image.open(src) as im:
+                            if sources.turned_already(im):
+                                bad[base_digest(d)] = src
+                except (OSError, ValueError):
+                    continue                         # not on this PC now: checked again next time
+            names = {}
+            if bad:
+                for p in bad.values():               # the Add photos gallery's thumbnail (by path + date)
+                    st = os.stat(p)
+                    names['f_%s' % hashlib.sha1(('%s|%d|%d' % (os.path.normcase(p), st.st_mtime, st.st_size)).encode()).hexdigest()[:16]] = 1
+                gone = 0
+                for sub in ('depth', 'thumbs', 'frames', 'loops', 'fx'):
+                    for root, dirs, files in os.walk(os.path.join(LIB, sub), topdown=True):
+                        for n in list(dirs):
+                            if any(b in n for b in bad):
+                                shutil.rmtree(os.path.join(root, n), ignore_errors=True); dirs.remove(n); gone += 1
+                        for n in files:
+                            if any(b in n for b in bad) or os.path.splitext(n)[0] in names:
+                                try:
+                                    os.remove(os.path.join(root, n)); gone += 1
+                                except OSError:
+                                    pass
+                self.log('Orientation fix: %d photo(s) had been shown turned twice (an old editor turned them but left the camera tag); '
+                         '%d cached file(s) removed, they are remade upright' % (len(bad), gone))
+                self.go_queue_all()
+            self.go_cfg['turn_check'] = self.TURN_CHECK
+            self.go_save()
+        except Exception as e:                       # never stops Holodeck; tried again next start
+            self.log('Orientation check failed: %r' % e)
+
     def go_save(self):
         with self.lock:
             json_save(self.go_path, dict(self.go_cfg, sources={d: path_store(p) for d, p in self.go_cfg['sources'].items()}))
@@ -807,16 +892,44 @@ class App:
         return next((p for p in self.go_cfg['playlists'] if p['id'] == pid), None)
 
     def go_list(self):
-        """Photo digests of the active playlist, in play order."""
+        """Photo digests of the active playlist, in play order (hidden ones included: they keep their place)."""
         p = self.go_pl()
         return p['items'] if p else []
+
+    @staticmethod
+    def pl_hidden(p):
+        """The playlist's hidden photos (still in it, but skipped by the slideshow, packs and Send to Portrait)."""
+        return set(p.get('hidden') or []) & set(p['items']) if p else set()
+
+    def go_hidden(self):
+        return self.pl_hidden(self.go_pl())
+
+    def pl_hide(self, pid, digest, hidden):
+        p = self.go_pl(pid)
+        if not p or digest not in p['items']:
+            return 'no such photo in that playlist'
+        with self.lock:
+            h = self.pl_hidden(p)
+            if hidden:
+                h.add(digest)
+            else:
+                h.discard(digest)
+            p['hidden'] = [d for d in p['items'] if d in h]       # in playlist order, gone items dropped
+            if not p['hidden']:
+                p.pop('hidden')
+        self.go_save()
+        if not hidden and p is self.go_pl():
+            self.go_queue(digest)                    # shown again: its frame is wanted
 
     def pl_new(self, name, copy_from=None):
         src = self.go_pl(copy_from) if copy_from else None
         pid = 'p%d' % int(time.time() * 1000)
         name = (name or '').strip() or ('%s (copy)' % src['name'] if src else 'New playlist')
         with self.lock:
-            self.go_cfg['playlists'].append({'id': pid, 'name': name[:80], 'items': list(src['items']) if src else []})
+            p = {'id': pid, 'name': name[:80], 'items': list(src['items']) if src else []}
+            if src and self.pl_hidden(src):
+                p['hidden'] = [d for d in src['items'] if d in self.pl_hidden(src)]
+            self.go_cfg['playlists'].append(p)
         self.go_save()
         self.log('playlist "%s" created' % name)
         return pid
@@ -918,7 +1031,10 @@ class App:
             return None, 'the Portrait\'s lens calibration is unknown: connect the Portrait once'
         on_dev = set(self.device['files']) if self.device and self.device['serial'] == serial else set()
         mp4s = []
+        hidden = self.pl_hidden(p)
         for d in p['items']:
+            if d in hidden:                          # hidden in the playlist: not sent
+                continue
             if is_dv(d):                             # already a video on the Portrait: as it is
                 mp4s.append(d[len(DV):])
                 continue
@@ -927,15 +1043,21 @@ class App:
                 continue
             lp = self.loop_of(d)                     # a loop effect: its own looping video
             want = {'name': lp[0].EFFECT['name'], 'params': lp[1]} if lp else None
+            rf = self.render_of(d)                   # a still effect (expression): in the video too
+            want_r = {'name': rf[0].EFFECT['name'], 'params': rf[1]} if rf else None
             fd = file_digest(src)                    # items are keyed by the file (a virtual copy shares it)
             with self.lock:                          # a video of this photo already on the Portrait (any depth settings,
-                have = next((it['mp4'] for it in self.items.values()   # the same loop effect or none): keep it
+                have = next((it['mp4'] for it in self.items.values()   # the same effects or none): keep it
                              if it['digest'] == fd and it['serial'] == serial and it['mp4'] in on_dev
-                             and it['settings'].get('loop') == want), None)
+                             and it['settings'].get('loop') == want and it['settings'].get('render') == want_r), None)
             if have:
                 mp4s.append(have)
                 continue
-            settings = dict(DEFAULTS, loop=want) if want else dict(DEFAULTS)
+            settings = dict(DEFAULTS)
+            if want:
+                settings['loop'] = want
+            if want_r:
+                settings['render'] = want_r
             self.add_one(src, settings, serial)
             iid = self.item_id(fd, serial, settings)
             if iid in self.items:
@@ -951,6 +1073,10 @@ class App:
         base = self.go_defaults(serial)
         s = dict(base) if defaults else self.go_settings(digest, serial)
         s.pop('loop', None)                          # a loop effect has its own frames (loop_dir), never the still's
+        rf = self.render_of(digest) if not defaults else None
+        s.pop('render', None)
+        if rf:                                       # a still effect changes the picture: only then in the key
+            s['render'] = [rf[0].EFFECT['name'], rf[0].EFFECT.get('version', 1), rf[1]]
         for k in ('crop', 'fit', 'invert', 'sharp', 'bokeh', 'sharpat', 'pop', 'near', 'boosts'):  # added later: at their defaults, older frames stay valid
             if s[k] == base[k]:
                 del s[k]
@@ -972,44 +1098,54 @@ class App:
 
     def go_queue_all(self):
         if self.go_serial():
+            hidden = self.go_hidden()
             for d in self.go_list():
-                self.go_queue(d)
+                if d not in hidden:                  # hidden: made only if it is shown
+                    self.go_queue(d)
 
     def go_worker(self):
-        import holo
-        from PIL import Image, ImageOps
         mem = {}                                     # digest+model -> (photo, depth): live edits skip decoding
         while True:
             _, _, digest, defaults = self.go_jobs.get()
-            serial = self.go_serial()
-            out = self.go_frame(digest, serial, defaults=defaults)
-            if not serial or os.path.exists(out) or digest not in self.go_cfg['sources']:
-                continue
-            self.go_busy = digest
-            t0 = time.time()
             try:
-                s = dict(self.go_defaults(serial)) if defaults else self.go_settings(digest, serial)   # defaults: for Compare
-                calib = self.calibs()[serial]
-                src = self.go_cfg['sources'][digest]
-                if self.kind(src, s.get('source', 'auto')) == 'quilt':
-                    kq = ('quilt', digest)
-                    if kq not in mem:
-                        if len(mem) >= 4:
-                            mem.pop(next(iter(mem)))
-                        mem[kq] = self.quilt_for(src)
-                    img, cols, rows, aspect = mem[kq]
-                    frame = holo.render_quilt(img, cols, rows, aspect, calib, s['crop'])
-                    self.go_save_frame(digest, out, frame, t0)
-                    continue
-                photo, depth, ratio = self.go_prepare(digest, serial, s, calib, mem)
-                frame = self.go_finish(photo, depth, ratio, s, calib)
-                self.go_save_frame(digest, out, frame, t0)
-            except Exception as e:  # noqa: BLE001 - shown in the page
-                self.go_errors[digest] = str(e)
-                self.log('ERROR rendering Go frame: %s' % e)
+                self.go_make(digest, defaults, mem)
+            except Exception as e:  # noqa: BLE001 - the worker must outlive any one photo
+                self.log('ERROR in the frame worker: %r' % e)
                 traceback.print_exc()
-            finally:
-                self.go_busy = None
+
+    def go_make(self, digest, defaults=False, mem=None):
+        """One photo's frame for the tethered display (go_worker's job); errors are kept for the page."""
+        import holo
+        mem = {} if mem is None else mem
+        serial = self.go_serial()
+        out = self.go_frame(digest, serial, defaults=defaults)
+        if not serial or os.path.exists(out) or digest not in self.go_cfg['sources']:
+            return
+        self.go_busy = digest
+        t0 = time.time()
+        try:
+            s = dict(self.go_defaults(serial)) if defaults else self.go_settings(digest, serial)   # defaults: for Compare
+            calib = self.calibs()[serial]
+            src = self.go_cfg['sources'][digest]
+            if self.kind(src, s.get('source', 'auto')) == 'quilt':
+                kq = ('quilt', digest)
+                if kq not in mem:
+                    if len(mem) >= 4:
+                        mem.pop(next(iter(mem)))
+                    mem[kq] = self.quilt_for(src)
+                img, cols, rows, aspect = mem[kq]
+                frame = holo.render_quilt(img, cols, rows, aspect, calib, s['crop'])
+                self.go_save_frame(digest, out, frame, t0)
+                return
+            photo, depth, ratio = self.go_prepare(digest, serial, s, calib, mem)
+            frame = self.go_finish(photo, depth, ratio, s, calib)
+            self.go_save_frame(digest, out, frame, t0)
+        except Exception as e:  # noqa: BLE001 - shown in the page
+            self.go_errors[digest] = str(e)
+            self.log('ERROR rendering Go frame: %s' % e)
+            traceback.print_exc()
+        finally:
+            self.go_busy = None
 
     def go_prepare(self, digest, serial, s, calib, mem):
         """(photo, depth, ratio) cropped and fitted to the screen, cached in `mem` (live edits skip decoding).
@@ -1035,7 +1171,97 @@ class App:
             pc, dc = photo.crop(box), depth.crop(dbox)
             fit = (lambda im: im.resize((w, h), Image.LANCZOS)) if stretch else (lambda im: holo.fit_image(im, w, h))
             mem[k] = (fit(pc), fit(dc), photo.width / max(1, pc.width))
-        return mem[k]
+        photo, depth, ratio = mem[k]
+        if s.get('render') and digest in self.go_cfg.get('settings', {}):
+            photo, depth = self.render_apply(digest, serial, k, photo, depth)
+        return photo, depth, ratio
+
+    # ---- render effects: change the still once (effects/*.py of kind 'render'), cached in library\fx ----
+    def render_of(self, digest):
+        """(effect module, clean params) of the photo's still effect, or None."""
+        if is_dv(digest):
+            return None
+        rf = self.go_cfg.get('settings', {}).get(digest, {}).get('render')
+        mod = rf and effects.get(rf.get('name'))
+        if not mod or mod.EFFECT['kind'] != 'render':
+            return None
+        return mod, effects.clean(rf['name'], rf.get('params'))
+
+    def render_apply(self, digest, serial, prep_key, photo, depth):
+        """The prepared photo (+ depth) through the photo's still effect, cached on disk per prepared picture
+        + effect + params (the slow face work runs once). Raises if the effect can't run (shown as ⚠)."""
+        from PIL import Image
+        rf = self.render_of(digest)
+        if not rf:
+            return photo, depth
+        mod, params = rf
+        name = mod.EFFECT['name']
+        key = hashlib.sha1(json.dumps([list(prep_key), name, mod.EFFECT.get('version', 1), params],
+                                      sort_keys=True, default=str).encode()).hexdigest()[:10]
+        folder = os.path.join(LIB, 'fx', serial or 'none')
+        ph_path, dp_path = [os.path.join(folder, '%s_%s_%s.png' % (digest, key, x)) for x in ('photo', 'depth')]
+        if os.path.exists(ph_path) and os.path.exists(dp_path):
+            return Image.open(ph_path).convert('RGB'), Image.open(dp_path).convert('L')
+        ok, why = effects.available(name)
+        if not ok:
+            raise RuntimeError('%s: %s' % (mod.EFFECT['label'], why))
+        t0 = time.time()
+        self.render_busy = digest
+        try:
+            r = mod.apply(photo, depth, params, dict(self.fx_ctx(serial), digest=digest))
+        finally:
+            self.render_busy = None
+        photo2, depth2 = r[0], r[1]
+        note = r[2] if len(r) > 2 else ''
+        os.makedirs(folder, exist_ok=True)
+        for old in glob.glob(os.path.join(folder, digest + '_*')):          # older results for this photo
+            os.remove(old)
+        photo2.convert('RGB').save(ph_path + '.tmp.png', compress_level=1)
+        depth2.convert('L').save(dp_path + '.tmp.png', compress_level=1)
+        os.replace(dp_path + '.tmp.png', dp_path)
+        os.replace(ph_path + '.tmp.png', ph_path)
+        self.log('%s for %s: %s (%.0f s)' % (mod.EFFECT['label'], os.path.basename(self.go_cfg['sources'].get(digest, '?')),
+                                             note or 'done', time.time() - t0))
+        return photo2, depth2
+
+    def go_set_render(self, digest, name, params=None):
+        """A photo's still effect (name None = none); its frame is made again in the background."""
+        if digest not in self.go_cfg['sources']:
+            return 'no such photo'
+        if name and (not effects.get(name) or effects.get(name).EFFECT['kind'] != 'render'):
+            return 'no such still effect: %s' % name
+        if name:
+            ok, why = effects.available(name)
+            if not ok:
+                return why
+        with self.lock:
+            all_ = self.go_cfg.setdefault('settings', {})
+            cur = all_.setdefault(digest, {})
+            if name:
+                cur['render'] = {'name': name, 'params': effects.clean(name, params)}
+            else:
+                cur.pop('render', None)
+                if not cur:
+                    all_.pop(digest, None)
+        self.go_errors.pop(digest, None)
+        self.go_save()
+        self.go_queue(digest, priority=0)
+        self.go_display()
+
+    def render_state(self, digest):
+        """For the page: the photo's still effect and whether its frame is ready, or None."""
+        rf = self.render_of(digest)
+        if not rf:
+            return None
+        mod, params = rf
+        out = {'name': mod.EFFECT['name'], 'label': mod.EFFECT['label'], 'params': params}
+        if os.path.exists(self.go_frame(digest)):
+            out['state'] = 'ready'
+        elif self.go_errors.get(digest):
+            out.update(state='error', error=self.go_errors[digest])
+        else:
+            out['state'] = 'making' if self.render_busy == digest else 'queued'
+        return out
 
     @staticmethod
     def go_finish(photo, depth, ratio, s, calib):
@@ -1311,14 +1537,14 @@ class App:
 
     def go_set_settings(self, digest, settings=None, reset=False):
         """Live edit of one photo's Go settings; its frame is re-rendered first (shown when ready).
-        reset: True = everything back to defaults but its effects (loop; sway and time are kept apart anyway);
+        reset: True = everything back to defaults but its effects (loop, still; sway and time are kept apart anyway);
         'keepcrop' = the same, also keeping its crop and fit."""
         if digest not in self.go_cfg['sources']:
             return
         with self.lock:
             all_ = self.go_cfg.setdefault('settings', {})
             if reset:
-                keep = ('loop', 'crop', 'fit') if reset == 'keepcrop' else ('loop',)
+                keep = ('loop', 'render', 'crop', 'fit') if reset == 'keepcrop' else ('loop', 'render')
                 kept = {k: v for k, v in all_.get(digest, {}).items() if k in keep}
                 if kept:
                     all_[digest] = kept
@@ -1400,28 +1626,125 @@ class App:
         path = os.path.join(LIB, 'depth', '%s_%s.png' % (base_digest(digest), self.go_settings(digest)['model']))
         return Image.open(path).convert('L') if os.path.exists(path) else None
 
+    def save_dropped(self, name, data):
+        """A photo dropped on the page (the browser gives its bytes, never its path): the photo Holodeck
+        already has with the same content, else a copy in library\\dropped\\<date>. {'path', 'reused'} or
+        {'error'}. Only pictures; the name is reduced to a plain file name."""
+        name = os.path.basename((name or '').replace('\\', '/')).strip()
+        name = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', '_', name)[:150]
+        ext = os.path.splitext(name)[1].lower()
+        if not name or ext not in PHOTO_EXT:
+            return {'error': '%s: not a photo (%s)' % (name or 'file', ', '.join(PHOTO_EXT))}
+        if not data:
+            return {'error': '%s: empty file' % name}
+        digest = hashlib.sha1(data).hexdigest()[:16]
+        known = self.go_cfg['sources'].get(digest)
+        if known and os.path.isfile(known) and os.path.basename(known).lower() == name.lower():
+            return {'path': os.path.abspath(known), 'reused': True}
+        folder = os.path.join(LIB, 'dropped', time.strftime('%Y-%m-%d'))
+        os.makedirs(folder, exist_ok=True)
+        stem, n, out = os.path.splitext(name)[0], 2, os.path.join(folder, name)
+        while os.path.exists(out):
+            if file_digest(out) == digest:            # dropped before today: the same copy
+                return {'path': out, 'reused': True}
+            out = os.path.join(folder, '%s (%d)%s' % (stem, n, ext)); n += 1
+        with open(out + '.part', 'wb') as f:
+            f.write(data)
+        os.replace(out + '.part', out)
+        return {'path': out, 'reused': False}
+
+    def gpu_state(self):
+        """Settings panel: the graphics card option. wanted = the setting, active = in use since this start."""
+        import depthmap
+        try:
+            import gpu
+        except ImportError:                                  # a build without the graphics card option
+            return {'unavailable': True}
+        s = gpu.status()
+        s['depthDevice'] = depthmap.load.device              # None until the depth model first loads
+        # changed since this start (it was off then, or it is in use but now turned off)
+        s['restart'] = (s['wanted'] and s['installed'] and s['why'] in ('off (Settings)', 'not installed: run tools\\gpu-setup.bat')) \
+            or (not s['wanted'] and s['active'])
+        if s['installed']:
+            try:
+                with open(gpu.INSTALLED, encoding='utf-8') as f:
+                    s['info'] = json.load(f)
+            except (OSError, ValueError):
+                pass
+        return s
+
+    def gpu_set(self, on):
+        try:
+            import gpu
+        except ImportError:
+            return {'error': 'This build has no graphics card option.'}
+        try:
+            gpu.set_wanted(on)
+        except (OSError, RuntimeError) as e:
+            return {'error': "Couldn't save the setting: %s" % e}
+        self.log('graphics card setting: %s (from the next start)' % ('on' if on else 'off'))
+        return dict(self.gpu_state(), ok=True)
+
+    def photo_folder(self, digest):
+        """Where a playlist photo lives, for the page to open its folder in the Add photos gallery.
+        {'folder', 'path', 'exists'} or {'error'}."""
+        if is_dv(digest or ''):
+            return {'error': 'This video is stored on the Portrait only: there is no file on this PC.'}
+        src = self.go_cfg['sources'].get(digest or '')
+        if not src:
+            return {'error': 'no such photo'}
+        src = os.path.abspath(src)
+        folder = os.path.dirname(src)
+        if not os.path.isdir(folder):
+            return {'error': "The photo's folder isn't there (another PC, or a drive not plugged in): %s" % folder}
+        return {'folder': folder, 'path': src, 'exists': os.path.isfile(src)}
+
     def pick_folder(self, what='pick a folder of photos or RGB-D files', key='browse'):
         """The Explorer-style folder dialog on the PC screen (the app is local; the browser can't give
-        paths), opened at the last folder picked for `key` (library\\picker.json)."""
+        paths), opened at the last folder picked for `key` (library\\picker.json; a folder that is gone
+        falls back to its nearest existing parent, in pickfolder.ps1).
+        {'path': picked or None} or {'error': text}: never raises, and always returns (a dialog left open
+        is closed after PICK_TIMEOUT), so the page's button can't stay disabled."""
         import subprocess
-        mem_path = os.path.join(LIB, 'picker.json')
+        if not self._pick_lock.acquire(blocking=False):
+            return {'error': 'The folder dialog is already open on the PC screen (it may be behind this window).'}
         try:
-            mem = json.load(open(mem_path, encoding='utf-8'))
-        except (OSError, ValueError):
-            mem = {}
-        r = subprocess.run(['powershell', '-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File',
-                            os.path.join(HERE, 'pickfolder.ps1'), '-Title', 'Holodeck: ' + what,
-                            '-Start', mem.get(key, '')],
-                           capture_output=True, text=True, encoding='utf-8', creationflags=0x08000000)  # CREATE_NO_WINDOW
-        path = r.stdout.strip() or None
-        if r.returncode and r.stderr.strip():
-            self.log('folder dialog failed: %s' % r.stderr.strip().splitlines()[-1])
-        if path:
-            mem[key] = path
-            with open(mem_path + '.tmp', 'w', encoding='utf-8') as f:
-                json.dump(mem, f, ensure_ascii=False, indent=1)
-            os.replace(mem_path + '.tmp', mem_path)
-        return path
+            mem_path = os.path.join(LIB, 'picker.json')
+            try:
+                with open(mem_path, encoding='utf-8') as f:
+                    mem = json.load(f)
+                if not isinstance(mem, dict):
+                    mem = {}
+            except (OSError, ValueError):
+                mem = {}
+            try:
+                r = subprocess.run(['powershell', '-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File',
+                                    os.path.join(HERE, 'pickfolder.ps1'), '-Title', 'Holodeck: ' + what,
+                                    '-Start', str(mem.get(key) or '')],
+                                   capture_output=True, text=True, encoding='utf-8', errors='replace',
+                                   timeout=PICK_TIMEOUT, creationflags=0x08000000)  # CREATE_NO_WINDOW
+            except subprocess.TimeoutExpired:
+                self.log('folder dialog closed: left open for %d minutes' % (PICK_TIMEOUT // 60))
+                return {'error': 'The folder dialog was closed after %d minutes unused.' % (PICK_TIMEOUT // 60)}
+            path = (r.stdout or '').strip() or None
+            if r.returncode and not path:
+                err = (r.stderr or '').strip()
+                self.log('folder dialog failed (exit %d): %s' % (r.returncode, err.splitlines()[-1] if err else 'no message'))
+                return {'error': "The folder dialog couldn't open (see the Activity log). Paste the folder's path instead."}
+            if path:
+                mem[key] = path
+                try:
+                    with open(mem_path + '.tmp', 'w', encoding='utf-8') as f:
+                        json.dump(mem, f, ensure_ascii=False, indent=1)
+                    os.replace(mem_path + '.tmp', mem_path)
+                except OSError as e:              # only the remembered folder is lost
+                    self.log('could not remember the picked folder: %s' % e)
+            return {'path': path}
+        except Exception as e:  # noqa: BLE001 - e.g. no PowerShell; report, never hang the page
+            self.log('folder dialog failed: %r' % e)
+            return {'error': "The folder dialog couldn't open: %s. Paste the folder's path instead." % e}
+        finally:
+            self._pick_lock.release()
 
     def depth_at(self, digest, x, y):
         """Depth (0 far .. 1 near) at a point of the photo given as fractions; for click-to-focus."""
@@ -1517,19 +1840,26 @@ class App:
             return
         with self.lock:
             self.show['dev'] = None                  # back to the slideshow
+            hidden = self.go_hidden()
             if to in ('next', 'prev'):
                 step, items = (1 if to == 'next' else -1), self.go_list()
-                for _ in range(n):                   # stepping skips Portrait-only videos it can't show
+                start = self.show['index']
+                for _ in range(n):                   # stepping skips hidden photos and Portrait-only videos it can't show
                     self.show['index'] = (self.show['index'] + step) % n
                     d = items[self.show['index']]
-                    if not is_dv(d) or self.dv_live(d):
+                    if d not in hidden and (not is_dv(d) or self.dv_live(d)):
                         break
+                else:
+                    self.show['index'] = start       # nothing else to show: stay
             else:
-                self.show['index'] = int(to) % n
+                self.show['index'] = int(to) % n     # chosen directly: shown even if hidden
             self.show['changed'] = time.time()
         self.go_display()
-        nxt = self.go_list()[(self.show['index'] + 1) % n]   # have the next one ready
-        self.go_queue(nxt, priority=0)
+        items = self.go_list()
+        nxt = next((items[(self.show['index'] + k) % n] for k in range(1, n + 1)
+                    if items[(self.show['index'] + k) % n] not in hidden), None)   # have the next one ready
+        if nxt:
+            self.go_queue(nxt, priority=0)
 
     def go_open(self, open_=True):
         if not open_:
@@ -1720,13 +2050,17 @@ class App:
                        'from': src and self.kind(src, gs.get('source', 'auto')),
                        'hasQuilt': bool(sib.get('quilt')), 'hasPhoto': bool(sib.get('photo')), 'isSamsung': bool(sib.get('samsung')),
                        'hasDepthFile': bool(sib.get('rgbd') or sib.get('depth') or sib.get('samsung')), 'canDepth': bool(src) and self.kind(src, 'depth') not in (None, 'quilt'),
-                       'error': self.go_errors.get(d), 'settings': gs, 'loop': self.loop_state(d),
+                       'error': self.go_errors.get(d), 'settings': gs, 'loop': self.loop_state(d), 'render': self.render_state(d),
                        'custom': d in self.go_cfg.get('settings', {}),
                        'shown': bool(self.show['shown']) and self.show['shown'] == self.go_frame(d, serial)})
+        hid = self.go_hidden()
+        for row in pl:
+            row['hidden'] = row['digest'] in hid
         cal = self.calibs().get(serial) if serial else None
         busy = self.go_cfg['sources'].get(self.go_busy) if self.go_busy else None
         srcs = self.go_cfg['sources']
-        lists = [{'id': p['id'], 'name': p['name'], 'items': p['items']} for p in self.go_cfg['playlists']]
+        lists = [{'id': p['id'], 'name': p['name'], 'items': p['items'], 'hidden': sorted(self.pl_hidden(p))}
+                 for p in self.go_cfg['playlists']]
         names = {d: self.go_name(d, srcs.get(d, '')) for p in lists for d in p['items']}
         return {'device': self.go, 'serial': serial, 'playlist': pl, 'interval': self.go_cfg['interval'],
                 'lists': lists, 'active': self.go_cfg.get('active'), 'names': names,
@@ -1772,6 +2106,8 @@ class App:
                 pics.append(p)
             else:
                 missing.append(p)
+        seen = set()                                 # a photo given twice (its folder + itself, e.g. dropped): once
+        pics = [p for p in pics if not (os.path.normcase(os.path.abspath(p)) in seen or seen.add(os.path.normcase(os.path.abspath(p))))]
         out = []
         serial = self.go_serial()
         videos = {}                                  # source path -> Portrait video ready on this PC
@@ -1812,7 +2148,7 @@ class App:
                 if sources.kind_of(path) == 'photo':
                     im = Image.open(path)
                     im.draft('RGB', (480, 480))          # JPEG: decode at a reduced size (much faster)
-                    im = ImageOps.exif_transpose(im).convert('RGB')
+                    im = sources.upright(im).convert('RGB')
                 else:
                     im = self.picture_thumb(path)
                 im.thumbnail((240, 320))
@@ -1849,7 +2185,8 @@ class App:
             self.log(msg)
             self.pack_done = {'at': time.time(), 'msg': msg, 'path': None}
             return
-        items = [d for d in p['items'] if d in self.go_cfg['sources']]
+        hidden = self.pl_hidden(p)
+        items = [d for d in p['items'] if d in self.go_cfg['sources'] and d not in hidden]
         name = re.sub(r'[<>:"/\\|?*]+', '_', p['name']).strip() or 'slideshow'
         dest = os.path.join(parent, 'Holo %s - %s' % (self.go_devname(serial), name))
         try:
@@ -1906,6 +2243,8 @@ class App:
             ndv = sum(1 for d in p['items'] if is_dv(d))
             if ndv:
                 msg += '; %d Portrait-only video(s) left out (they play on the Portrait itself)' % ndv
+            if hidden:
+                msg += '; %d hidden photo(s) left out' % len(hidden)
             self.pack_done = {'at': time.time(), 'msg': msg + '. Start it with Play.bat there.', 'path': dest}
         except Exception as e:  # noqa: BLE001 - shown in the page log
             self.log('pack failed: %s' % e)
@@ -2048,7 +2387,31 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def _safely(self, fn):
+        """Any failure in a request becomes a JSON error answer and an Activity-log line, instead of
+        a dropped connection that leaves the page waiting (and a button disabled)."""
+        try:
+            fn()
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            pass                                  # the browser went away: nobody to answer
+        except Exception as e:  # noqa: BLE001
+            traceback.print_exc()
+            try:
+                self.app.log('error in %s: %r' % (urlparse(self.path).path, e))
+            except Exception:  # noqa: BLE001
+                pass
+            try:
+                self.send(500, {'error': 'Holodeck hit an error: %s (see the Activity log)' % e})
+            except Exception:  # noqa: BLE001 - the answer had already started; the page's catch handles it
+                pass
+
     def do_GET(self):
+        self._safely(self._get)
+
+    def do_POST(self):
+        self._safely(self._post)
+
+    def _get(self):
         u = urlparse(self.path)
         if not self.allowed(u):
             return
@@ -2091,7 +2454,9 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == '/api/goondevice':
             return self.send(200, self.app.go_on_device())
         if u.path == '/api/effects':
-            return self.send(200, {'loop': effects.describe('loop')})
+            return self.send(200, {'loop': effects.describe('loop'), 'render': effects.describe('render')})
+        if u.path == '/api/gpu':
+            return self.send(200, self.app.gpu_state())
         if u.path == '/api/fthumb':
             p = parse_qs(u.query).get('p', [''])[0]
             try:
@@ -2130,7 +2495,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, f.read(), 'image/jpeg')
         self.send(404, {'error': 'not found'})
 
-    def do_POST(self):
+    def _post(self):
         if not self.allowed(urlparse(self.path)):
             return
         # same-origin only: a web page elsewhere must not drive this app
@@ -2139,6 +2504,12 @@ class Handler(BaseHTTPRequestHandler):
         if origin and urlparse(origin).netloc != host:
             return self.send(403, {'error': 'cross-origin request refused'})
         n = int(self.headers.get('Content-Length') or 0)
+        if urlparse(self.path).path == '/api/upload':    # a dropped photo's bytes (name in X-File-Name)
+            if n > UPLOAD_MAX:
+                return self.send(200, {'error': 'too big for a photo (over %d MB)' % (UPLOAD_MAX >> 20)})
+            from urllib.parse import unquote
+            data = self.rfile.read(n)
+            return self.send(200, self.app.save_dropped(unquote(self.headers.get('X-File-Name', '')), data))
         body = json.loads(self.rfile.read(n) or b'{}')
         a, path = self.app, urlparse(self.path).path
         if path == '/api/add':
@@ -2171,10 +2542,18 @@ class Handler(BaseHTTPRequestHandler):
             err = a.go_set_loop(body.get('digest'), body.get('name') or None, body.get('params'))
             if err:
                 return self.send(200, {'error': err})
+        elif path == '/api/go/render':
+            err = a.go_set_render(body.get('digest'), body.get('name') or None, body.get('params'))
+            if err:
+                return self.send(200, {'error': err})
         elif path == '/api/browse':
             return self.send(200, a.browse(body.get('paths', [])))
         elif path == '/api/pl/new':
             return self.send(200, {'ok': True, 'id': a.pl_new(body.get('name'), body.get('copy'))})
+        elif path == '/api/pl/hide':
+            err = a.pl_hide(body.get('pid') or a.go_cfg.get('active'), body.get('digest'), bool(body.get('hidden')))
+            if err:
+                return self.send(200, {'error': err})
         elif path == '/api/pl/rename':
             a.pl_rename(body.get('id'), body.get('name'))
         elif path == '/api/pl/delete':
@@ -2197,7 +2576,7 @@ class Handler(BaseHTTPRequestHandler):
             except RuntimeError as e:
                 return self.send(200, {'error': str(e)})
         elif path == '/api/pickfolder':
-            return self.send(200, {'path': a.pick_folder()})
+            return self.send(200, a.pick_folder())
         elif path == '/api/go/vcopy':
             vid = a.go_vcopy(body.get('digest'))
             return self.send(200, {'ok': True, 'digest': vid} if vid else {'error': 'no such photo'})
@@ -2222,6 +2601,10 @@ class Handler(BaseHTTPRequestHandler):
             os.makedirs(folder, exist_ok=True)
             threading.Thread(target=a.go_pack, args=(pid, folder), daemon=True).start()
             return self.send(200, {'ok': True, 'msg': 'Packing "%s" (%d photos) into %s: missing Go frames are made first; a message here says when it is done' % (pl['name'], len(pl['items']), folder)})
+        elif path == '/api/photofolder':             # a playlist photo's folder, for the Add photos gallery
+            return self.send(200, a.photo_folder(body.get('digest')))
+        elif path == '/api/gpu':                     # Settings: use the graphics card (from the next start)
+            return self.send(200, a.gpu_set(bool(body.get('on'))))
         elif path == '/api/openfolder':              # Explorer on a finished pack (only inside "out")
             pth = os.path.abspath(body.get('path') or '')
             if os.path.isdir(pth) and os.path.normcase(pth).startswith(os.path.normcase(os.path.abspath(paths.OUT)) + os.sep):
@@ -2232,7 +2615,10 @@ class Handler(BaseHTTPRequestHandler):
             if a.export_job:
                 return self.send(200, {'error': 'an export is already running'})
             digests = list(a.go_list()) if body.get('all') else [body.get('digest')]
-            folder = a.pick_folder('pick a folder for the RGB-D files', key='export')
+            picked = a.pick_folder('pick a folder for the RGB-D files', key='export')
+            if picked.get('error'):
+                return self.send(200, {'error': picked['error']})
+            folder = picked.get('path')
             if not folder:
                 return self.send(200, {'ok': True, 'msg': 'Export cancelled'})
             threading.Thread(target=a.go_export, args=(digests, folder), daemon=True).start()

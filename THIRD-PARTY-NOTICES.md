@@ -16,6 +16,8 @@ Nothing below is included in this repository. `setup.bat` downloads it from the 
 | **Depth Anything V2 Small** (default model) | depth estimation | **Apache-2.0** | huggingface.co/depth-anything/Depth-Anything-V2-Small-hf |
 | Depth Anything V2 Base / Large (optional) | depth estimation | **CC-BY-NC-4.0 (non-commercial only)** | huggingface.co/depth-anything |
 | Apple Depth Pro (optional, `--download depth-pro`) | depth estimation | Apple's licence for the model (see its model card) | huggingface.co/apple/DepthPro-hf |
+| ONNX Runtime with DirectML (optional, `tools\gpu-setup.bat`) | depth on any DirectX 12 graphics card | MIT | pypi.org (Microsoft) |
+| ONNX (optional, same) | prepares the model for it | Apache-2.0 | pypi.org |
 | FFmpeg (optional, you place `ffmpeg.exe` yourself) | Portrait videos | LGPL / GPL depending on the build | ffmpeg.org |
 
 Depth Anything V2: Yang et al., "Depth Anything V2", 2024, https://github.com/DepthAnything/Depth-Anything-V2.

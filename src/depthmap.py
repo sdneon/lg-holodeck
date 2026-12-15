@@ -12,6 +12,7 @@ import argparse, glob, os, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from paths import MODELS, MODEL  # noqa: E402
+import sources  # noqa: E402  (photos upright: sources.upright)
 KNOWN = {
     'da2-small': 'depth-anything/Depth-Anything-V2-Small-hf',
     'da2-base': 'depth-anything/Depth-Anything-V2-Base-hf',
@@ -62,14 +63,36 @@ def download(name):
     print('downloaded', repo, '->', dest)
 
 
-def pick_device(want='auto'):
-    """'cpu' | 'ov-gpu' (Intel GPU via OpenVINO) | 'cuda'. auto: a GPU if there is one, else the CPU.
-    An AMD GPU is never picked: no backend for it is installed."""
+def intel_gpu(core=None):
+    """OpenVINO's name ('GPU' or 'GPU.<n>') of an Intel GPU, or None. Newer OpenVINO builds also
+    list AMD cards as 'GPU' (seen with 2026.4), so the vendor is checked by name: other cards are
+    used only through the opt-in graphics card setting (gpu.py)."""
+    try:
+        if core is None:
+            import openvino as ov
+            core = ov.Core()
+        for d in core.available_devices:
+            if d.startswith('GPU') and 'intel' in str(core.get_property(d, 'FULL_DEVICE_NAME')).lower():
+                return d
+    except Exception:  # noqa: BLE001 - no OpenVINO, or no driver
+        pass
+    return None
+
+
+def pick_device(want='auto', dml=True):
+    """'cpu' | 'dml' (any graphics card via DirectML: only when turned on in Settings, see gpu.py) |
+    'ov-gpu' (Intel GPU via OpenVINO) | 'cuda'. auto: a GPU if there is one, else the CPU.
+    An AMD GPU is never picked without that setting (see intel_gpu)."""
     if want == 'cpu':
         return 'cpu'
     try:
-        import openvino as ov
-        if 'GPU' in ov.Core().available_devices:
+        import gpu
+        if dml and gpu.activate():
+            return 'dml'
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        if intel_gpu():
             return 'ov-gpu'
     except Exception:  # noqa: BLE001 - no OpenVINO, or no driver
         pass
@@ -112,7 +135,50 @@ class OVModel:
         return self
 
 
-def load(name, device='auto'):
+class DMLModel(OVModel):
+    """The depth model's ONNX file (made by tools\\gpu-setup.bat) on the graphics card via DirectML."""
+
+    def __init__(self, folder):
+        import gpu
+        self.sess = gpu.session(os.path.join(folder, 'onnx', 'model.onnx'))
+        self.device = 'dml'
+
+    def __call__(self, pixel_values=None, **_):
+        import torch
+        from types import SimpleNamespace
+        out = self.sess.run(None, {'pixel_values': pixel_values.numpy()})[0]
+        return SimpleNamespace(predicted_depth=torch.from_numpy(out))
+
+
+def export_onnx(folder):
+    """models/<name> -> models/<name>/onnx/model.onnx (dynamic picture size, opset 17), for the graphics card
+    via DirectML (gpu.py). Needs the onnx package (tools\\gpu-setup.bat installs it)."""
+    os.environ['HF_HUB_OFFLINE'] = '1'
+    os.environ['TRANSFORMERS_OFFLINE'] = '1'
+    import torch
+    from transformers import AutoModelForDepthEstimation
+    model = AutoModelForDepthEstimation.from_pretrained(folder).eval()
+
+    class Wrap(torch.nn.Module):
+        def __init__(self, m):
+            super().__init__()
+            self.m = m
+
+        def forward(self, pixel_values):
+            return self.m(pixel_values=pixel_values).predicted_depth
+
+    os.makedirs(os.path.join(folder, 'onnx'), exist_ok=True)
+    path = os.path.join(folder, 'onnx', 'model.onnx')
+    with torch.no_grad():
+        torch.onnx.export(Wrap(model), (torch.zeros(1, 3, 518, 700),), path + '.tmp', input_names=['pixel_values'],
+                          output_names=['predicted_depth'], opset_version=17, dynamo=False,
+                          dynamic_axes={'pixel_values': {2: 'h', 3: 'w'}, 'predicted_depth': {1: 'h', 2: 'w'}})
+    os.replace(path + '.tmp', path)
+    return path
+
+
+def load(name, device='auto', dml=True):
+    """(processor, model). dml=False: never the graphics card via DirectML (autotune's CPU timing)."""
     # offline from here on: nothing may reach the network
     os.environ['HF_HUB_OFFLINE'] = '1'
     os.environ['TRANSFORMERS_OFFLINE'] = '1'
@@ -122,10 +188,20 @@ def load(name, device='auto'):
         sys.exit('model %s not found in %s; run: depthmap.py --download %s (online PC)' % (name, MODELS, name))
     proc = AutoImageProcessor.from_pretrained(path)
     model = AutoModelForDepthEstimation.from_pretrained(path).eval()
-    dev = pick_device(device)
+    dev = pick_device(device, dml)
+    if dev == 'dml':
+        if not os.path.isfile(os.path.join(path, 'onnx', 'model.onnx')):
+            print('no graphics-card copy of %s yet (run tools\\gpu-setup.bat again); not on the graphics card' % name, flush=True)
+            dev = pick_device(device, dml=False)
+        else:
+            try:
+                model = DMLModel(path)
+            except Exception as e:  # noqa: BLE001 - fall back rather than fail
+                print('graphics card (DirectML) unavailable (%s); not using it' % e, flush=True)
+                dev = pick_device(device, dml=False)
     if dev == 'ov-gpu':
         try:
-            model = OVModel(model, os.path.join(path, 'openvino'), 'GPU')
+            model = OVModel(model, os.path.join(path, 'openvino'), intel_gpu() or 'GPU')
         except Exception as e:  # noqa: BLE001 - fall back rather than fail
             print('OpenVINO GPU unavailable (%s); using the CPU' % e, flush=True)
             dev = 'cpu'
@@ -208,7 +284,7 @@ def main():
     torch.set_num_threads(a.threads)
     proc, model = load(a.model, a.device)
     print('depth model %s on %s' % (a.model, {'cpu': 'the CPU (%d threads)' % a.threads, 'ov-gpu': 'the Intel GPU (OpenVINO)',
-                                              'cuda': 'the NVIDIA GPU (CUDA)'}[load.device]), flush=True)
+                                              'cuda': 'the NVIDIA GPU (CUDA)', 'dml': 'the graphics card (DirectML)'}[load.device]), flush=True)
     scores = []
     for photo in photos(a.inputs):
         stem = os.path.splitext(os.path.basename(photo))[0]
@@ -221,7 +297,7 @@ def main():
             print('skip (done)', photo)
             continue
         t = time.time()
-        img = ImageOps.exif_transpose(Image.open(photo)).convert('RGB')
+        img = sources.upright(Image.open(photo)).convert('RGB')
         depth = to_gray(predict(proc, model, img), a.blur)
         if a.compare:
             pear, spear = score(depth, ref)

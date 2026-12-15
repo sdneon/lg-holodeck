@@ -38,6 +38,20 @@ namespace HoloPick {
   public static class Picker {
     [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = false)]
     static extern void SHCreateItemFromParsingName(string path, IntPtr pbc, ref Guid riid, out IShellItem item);
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, IntPtr pid);
+    [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+    [DllImport("user32.dll")] static extern bool AttachThreadInput(uint a, uint b, bool attach);
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+    [DllImport("user32.dll")] static extern bool BringWindowToTop(IntPtr h);
+    // The app is a background process (started by the local server, not by a click in its own window), so
+    // Windows keeps the browser in front and the dialog opened hidden behind it. Borrow the foreground
+    // window's input queue for a moment, which lets this process take the foreground.
+    public static void Front(IntPtr h) {
+      uint fg = GetWindowThreadProcessId(GetForegroundWindow(), IntPtr.Zero), me = GetCurrentThreadId();
+      bool att = fg != 0 && fg != me && AttachThreadInput(me, fg, true);
+      try { BringWindowToTop(h); SetForegroundWindow(h); } finally { if (att) AttachThreadInput(me, fg, false); }
+    }
     public static string Pick(IntPtr owner, string title, string start) {
       IFileDialog d = (IFileDialog)new FileOpenDialogRCW();
       uint o; d.GetOptions(out o);
@@ -55,6 +69,16 @@ namespace HoloPick {
 }
 '@
 Add-Type -AssemblyName System.Windows.Forms
-$f = New-Object System.Windows.Forms.Form -Property @{TopMost = $true; ShowInTaskbar = $false}
-$p = [HoloPick.Picker]::Pick($f.Handle, $Title, $Start)
+# a remembered folder can be gone (another PC, a drive not plugged in): start at its nearest existing parent,
+# else the Pictures folder, never at whatever the dialog last used
+$s = $Start
+while ($s -and -not [IO.Directory]::Exists($s)) { try { $s = [IO.Path]::GetDirectoryName($s) } catch { $s = $null } }
+if (-not $s) { $s = [Environment]::GetFolderPath('MyPictures') }
+# an invisible, always-on-top owner, shown and brought to the front: the dialog it owns then opens on top
+$f = New-Object System.Windows.Forms.Form -Property @{TopMost = $true; ShowInTaskbar = $false; Opacity = 0;
+  FormBorderStyle = 'None'; StartPosition = 'CenterScreen'; Size = (New-Object System.Drawing.Size 1, 1)}
+$f.Show()
+[HoloPick.Picker]::Front($f.Handle)
+$p = [HoloPick.Picker]::Pick($f.Handle, $Title, $s)
+$f.Close()
 if ($p) { [Console]::Out.Write($p) }

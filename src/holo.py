@@ -17,6 +17,7 @@ import argparse, json, math, os, shutil, subprocess, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import paths  # noqa: E402
+import sources  # noqa: E402  (photos upright: sources.upright)
 # ffmpeg: PDM_FFMPEG, else the copy in <runtime>\ffmpeg (travels with the folder), else ffmpeg on PATH
 FFMPEG = os.environ.get('PDM_FFMPEG') or next(
     (p for p in [os.path.join(paths.RUNTIME, 'ffmpeg', 'ffmpeg.exe')] if os.path.exists(p)), 'ffmpeg')
@@ -164,7 +165,7 @@ def quilt_sidecar(cols, rows, aspect, focus=0.0, zoom=1.0, duration=10.0):
 def make_quilt(photo_path, out_dir, depth_path=None, model=paths.MODEL, cols=11, rows=6, **kw):
     """Photo -> <name>_qs{cols}x{rows}a{aspect}.jpg + .json in out_dir. Returns the jpg path."""
     from PIL import Image, ImageOps
-    photo = ImageOps.exif_transpose(Image.open(photo_path))
+    photo = sources.upright(Image.open(photo_path))
     if depth_path:
         depth = Image.open(depth_path)
     else:
@@ -300,7 +301,7 @@ def push(photo_path, drive, depth_path=None, model=paths.MODEL, **kw):
     if mp4 in m3u:
         sys.exit('%s is already on the device' % name)
     t = time.time()
-    photo = ImageOps.exif_transpose(Image.open(photo_path))
+    photo = sources.upright(Image.open(photo_path))
     if depth_path:
         depth = Image.open(depth_path)
     else:
@@ -456,7 +457,7 @@ def go_show(photos, calib_path, model=paths.MODEL, compare=False, **kw):
     frames = []
     for p in photos:
         t = time.time()
-        photo = ImageOps.exif_transpose(Image.open(p))
+        photo = sources.upright(Image.open(p))
         depth = depthmap.to_gray(depthmap.predict(proc, net, photo.convert('RGB')))
         if compare:
             for i, (label, dep, rad) in enumerate(GO_VARIANTS):
@@ -476,20 +477,26 @@ def main():
     p.add_argument('args', nargs='+')
     p.add_argument('--depth')
     p.add_argument('--calib')
-    p.add_argument('--drive', default='D:')
+    p.add_argument('--drive', default=None, help='the Looking Glass drive; default: found by its calibration')
     p.add_argument('--out')
     p.add_argument('--model', default=paths.MODEL)
     p.add_argument('--depthiness', type=float, default=None, help='default 0.2 (Portrait), 0.15 for go')
     p.add_argument('--focus', type=float, default=0.5)
     p.add_argument('--compare', action='store_true', help='go: show GO_VARIANTS of each photo')
     a = p.parse_args()
+    if not a.drive and not (a.calib and a.cmd != 'push'):
+        import device
+        roots = device.calib_roots()                # any drive letter: whichever holds a calibration
+        if a.cmd == 'push':
+            roots = device.find() or roots          # push needs a Portrait's drive
+        a.drive = roots[0].rstrip('\\') if roots else 'D:'   # none plugged in: the old default
     calib = a.calib or os.path.join(a.drive + os.sep, 'LKG_calibration', 'visual.json')
     if a.cmd == 'fit':
         return fit(a.args[0], load_calib(calib))
     if a.cmd == 'encode':
         return encode(a.args[0], a.args[1])
     if a.cmd == 'go':
-        return go_show(a.args, a.calib or r'E:\LKG_calibration\visual.json', a.model, a.compare,
+        return go_show(a.args, calib, a.model, a.compare,
                        depthiness=a.depthiness, focus=a.focus)
     if a.depthiness is None:
         a.depthiness = 0.2
@@ -501,7 +508,7 @@ def main():
                          depthiness=a.depthiness, focus=a.focus)
         return print('wrote %s in %.1fs' % (jpg, time.time() - t))
     from PIL import Image, ImageOps
-    photo = ImageOps.exif_transpose(Image.open(a.args[0]))
+    photo = sources.upright(Image.open(a.args[0]))
     frame = render(photo, Image.open(a.depth), load_calib(calib), a.depthiness, a.focus)
     out = a.out or os.path.splitext(a.args[0])[0] + '_portrait.png'
     Image.fromarray(frame).save(out)

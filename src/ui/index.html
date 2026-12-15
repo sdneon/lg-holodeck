@@ -47,6 +47,13 @@ ol li .t { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-s
 ol li .st { flex:none; white-space:nowrap; font-size:12px; }
 .sliders label[hidden], .edmore label[hidden] { display:none; }
 ol li button { padding:1px 6px; font-size:12px; }
+ol li .updn { display:flex; flex-direction:column; gap:2px; flex:none; }   /* move up / down, stacked */
+ol li .updn button { padding:0 6px; line-height:1.15; font-size:11px; }
+ol li label.hide { flex:none; font-size:12px; white-space:nowrap; display:flex; align-items:center; gap:2px; cursor:pointer; }
+ol li.hid .t, ol li.hid img, ol li.hid .mini { opacity:.45; }
+ol li.hid .t { font-style:italic; }
+.dropzone { border:2px dashed var(--line); border-radius:8px; padding:10px; margin:6px 0; text-align:center; color:var(--muted); font-size:13px; }
+#tAdd.dragover .dropzone { border-color:var(--accent); color:var(--accent); background:var(--chip); }
 ol li.drag { opacity:.4; }
 ol li .n { color:var(--muted); width:22px; text-align:right; flex:none; }
 ol li.cur { background:var(--chip); border-radius:6px; }
@@ -270,7 +277,8 @@ details summary { cursor:pointer; color:var(--muted); margin-top:12px; }
   <nav class="tabs"><button data-tab="tAdd">Add photos</button><button data-tab="tConv">Converted</button><button data-tab="tPo" title="the videos and playlist stored on the Portrait: add them to a playlist, apply a sent playlist">Portrait</button><button data-tab="tGd" title="what is stored on the Go itself (its own playlists, read-only)">Go</button><button data-tab="tAdj">Adjust</button><button class="panehide" data-p="right" title="hide this pane: the left pane gets the full width">Hide ▶</button></nav>
   <section id="tAdd" class="tab">
     <h2>Add photos</h2>
-    <div class="muted" style="margin-bottom:6px">Paste photo or folder paths (in Explorer: Shift+right-click → Copy as path), one per line, then <b>Browse</b> to see them as thumbnails and pick the ones you want. RGB-D files work too.</div>
+    <div class="muted" style="margin-bottom:6px">Paste photo or folder paths (in Explorer: Shift+right-click → Copy as path), one per line, then <b>Browse</b> to see them as thumbnails and pick the ones you want. RGB-D files work too. Or <b>drag photos or folders from Explorer</b> onto this tab.</div>
+    <div id="dropzone" class="dropzone" title="the browser hands over the photos' contents, not where they are, so dropped photos are copied into Holodeck's library\dropped folder on this PC (a photo Holodeck already has is reused, not copied again)">⇩ Drop photos or folders here (they are copied into Holodeck's library on this PC)</div>
     <textarea id="paths" placeholder="C:\Photos\Holiday"></textarea>
     <div class="row" style="margin-top:6px">
       <button class="primary" id="brgo" title="show the photos in these paths below as thumbnails (nothing is added yet), so you can pick some">Browse</button>
@@ -374,6 +382,10 @@ details summary { cursor:pointer; color:var(--muted); margin-top:12px; }
             <div id="edLoopHelp" class="muted small"></div>
             <div id="edLoopParams" class="sliders"></div>
             <div class="row small"><button id="edLoopApply">Make loop</button><span id="edLoopStat" class="muted"></span></div>
+            <label title="changes the still photo once (on this PC, in the background), e.g. everyone smiles; the Looking Glass then shows the changed photo, and a loop effect starts from it">Still effect <select id="edRender"></select></label>
+            <div id="edRenderHelp" class="muted small"></div>
+            <div id="edRenderParams" class="sliders"></div>
+            <div class="row small"><button id="edRenderApply">Apply</button><span id="edRenderStat" class="muted"></span></div>
           </div>
           <div class="muted small">Drag the frame to crop; click the subject to make it the still point. The Looking Glass updates a few seconds after you let go.</div>
           <div class="row small" id="edsrc"></div>
@@ -385,6 +397,10 @@ details summary { cursor:pointer; color:var(--muted); margin-top:12px; }
   </div>
   <button class="paneshow" data-p="right" title="show the right pane again (Add photos / Converted / Portrait / Go / Adjust)">◀<span>Add photos · Converted · Portrait · Go · Adjust</span></button>
   <section class="log">
+    <details id="setbox"><summary><h2 style="display:inline">Settings</h2></summary>
+      <label title="depth maps and the face effects (Expression, Faces) on the graphics card through DirectML: several times faster. Off by default: a graphics card that hangs can freeze the PC. Takes effect when Holodeck restarts."><input type="checkbox" id="gpuOn"> Use the graphics card (DirectML) for depth maps and face effects</label>
+      <div id="gpuStat" class="muted small"></div>
+    </details>
     <details id="logbox"><summary><h2 style="display:inline">Activity</h2> <span class="muted small">(the app's detailed log, for troubleshooting)</span></summary>
     <pre id="log"></pre></details>
   </section>
@@ -395,7 +411,32 @@ let S = null, draft = null, base = null, dirty = false, planTimer = null;
 const MB = b => (b / 1e6).toFixed(1) + ' MB';
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const SUFFIX = '__lkgrec.mp4';
-const post = (u, b) => fetch(u, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(b||{})}).then(r => r.json());
+// never rejects: a failed request (Holodeck stopped, an error answer that isn't JSON) comes back as
+// {error}, so callers show it and their buttons always come back
+const post = (u, b) => fetch(u, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(b||{})})
+  .then(r => r.json().catch(() => ({ error: `Holodeck answered ${r.status} ${r.statusText}` })))
+  .catch(e => ({ error: `Holodeck did not answer (${e.message || e}). Is it still running?` }));
+
+// Settings: the graphics card (DirectML), opt-in; the app reads it at start
+function gpuShow(s) {
+  if (!s || s.error) { $('gpuStat').textContent = s ? s.error : ''; return; }
+  if (s.unavailable) { $('gpuOn').disabled = true; $('gpuStat').textContent = 'This build has no graphics card option.'; return; }
+  $('gpuOn').checked = !!s.wanted;
+  const dev = { dml: 'the graphics card', cpu: 'the CPU', 'ov-gpu': 'the Intel GPU', cuda: 'the NVIDIA GPU' }[s.depthDevice];
+  let t;
+  if (!s.installed) t = s.wanted ? 'On, but not installed yet: close Holodeck, run tools\\gpu-setup.bat, then start Holodeck again.'
+                                 : 'Not installed yet: close Holodeck and run tools\\gpu-setup.bat once (about 30 MB, plus a few minutes converting models).';
+  else if (s.active) t = 'In use.' + (dev ? ` Depth maps run on ${dev}.` : '') + (s.wanted ? '' : ' Turned off: restart Holodeck to stop using it.');
+  else if (s.wanted) t = s.restart ? 'Turned on: restart Holodeck to start using it.' : `On, but not in use: ${s.why}`;
+  else t = 'Off: depth maps and face effects use the CPU.' + (s.info ? ` (Installed ${s.info.date}.)` : '');
+  $('gpuStat').textContent = t;
+}
+$('setbox').addEventListener('toggle', async () => { if ($('setbox').open) gpuShow(await fetch('/api/gpu').then(r => r.json()).catch(e => ({ error: String(e) }))); });
+$('gpuOn').onchange = async () => {
+  const r = await post('/api/gpu', { on: $('gpuOn').checked });
+  gpuShow(r);
+  addMsg(r.error || ($('gpuOn').checked ? 'Graphics card turned on: restart Holodeck to use it.' : 'Graphics card turned off: restart Holodeck.'));
+};
 
 $('godevread').onclick = async () => {
   const b = $('godevread'); b.disabled = true; $('godevmsg').textContent = ' reading the Go…'; $('godevout').innerHTML = '';
@@ -692,15 +733,37 @@ function renderPlaylists() {
   $('plplaygo').disabled = playing; $('plplaygo').textContent = playing ? `▶ Playing live on the ${g.devName || 'Go'}` : '▶ Play live';
   $('pldel').disabled = g.lists.length < 2;
   const cur = isAct && g.index !== null ? g.playlist[g.index] : null;
-  const iHtml = p.items.length ? p.items.map((d, i) => `<li draggable="true" data-i="${i}" class="${cur && cur.digest === d ? 'cur' : ''}"><span class="n">${i + 1}</span>${rowThumb(d)}
-      <span class="t" title="${isAct ? 'click to show it live and adjust it' : 'play this playlist live to show or adjust it'}">${esc(g.names[d] || d)}</span>
-      <button data-a="up" title="move up (earlier in the order; you can also drag the row)" ${i ? '' : 'disabled'}>↑</button><button data-a="down" title="move down (later in the order; you can also drag the row)" ${i < p.items.length - 1 ? '' : 'disabled'}>↓</button><button data-a="out" title="remove from this playlist (the photo file is not touched)">✕</button></li>`).join('')
+  const hid = new Set(p.hidden || []);
+  const iHtml = p.items.length ? p.items.map((d, i) => `<li draggable="true" data-i="${i}" class="${cur && cur.digest === d ? 'cur' : ''}${hid.has(d) ? ' hid' : ''}"><span class="n">${i + 1}</span>${rowThumb(d)}
+      <span class="t" title="${isAct ? 'click to show it live and adjust it' : 'play this playlist live to show or adjust it'}${hid.has(d) ? '\n(hidden: the slideshow, packs and Send to Portrait skip it)' : ''}">${esc(g.names[d] || d)}</span>
+      ${hideBox(hid.has(d))}${folderBtn(d)}${upDown(i, p.items.length)}<button data-a="out" title="remove from this playlist (the photo file is not touched)">✕</button></li>`).join('')
     : '<li class="muted">Empty: add photos in the right pane (Add photos, or + Playlist under Converted).</li>';
   if ($('plitems').dataset.html !== iHtml) { $('plitems').innerHTML = iHtml; $('plitems').dataset.html = iHtml; }
   brG.refreshSel(); cvG.refreshSel();     // "Add N selected to <open playlist>"
   renderPlGallery();
 }
 const setItems = l => post('/api/go/playlist', { playlist: l, pid: selPl });
+// playlist rows (Playlists and Live tabs): a Hide box, and move up / down stacked to save width
+const hideBox = h => `<label class="hide" title="hide: the photo stays in the playlist, but the slideshow, packs and Send to Portrait skip it (clicking the row still shows it)"><input type="checkbox" data-a="hide" ${h ? 'checked' : ''}>Hide</label>`;
+const upDown = (i, n) => `<span class="updn"><button data-a="up" title="move up (earlier in the order; you can also drag the row)" ${i ? '' : 'disabled'}>↑</button><button data-a="down" title="move down (later in the order; you can also drag the row)" ${i < n - 1 ? '' : 'disabled'}>↓</button></span>`;
+const folderBtn = d => String(d).startsWith('dv:') ? '' : `<button data-a="folder" title="open this photo's folder in Add photos (right pane), the photo selected">📂</button>`;
+async function showFile(digest) {      // the photo's folder in the Add photos gallery, the photo selected
+  const r = await post('/api/photofolder', { digest });
+  if (r.error) { addMsg(r.error); return; }
+  showTab('right', 'tAdd');
+  $('paths').value = r.folder;
+  await browseTo([r.folder]);
+  const k = brG.items.findIndex(it => String(it.path).toLowerCase() === r.path.toLowerCase());
+  if (k < 0) { addMsg(r.exists ? `Opened ${r.folder}` : `Opened ${r.folder} (the photo itself is no longer there)`); return; }
+  brG.sel = new Set([brG.items[k].key]); brG.anchor = k; brG.refreshSel();
+  const el = $('brgal').querySelector(`.gt[data-k="${k}"]`);
+  if (el) el.scrollIntoView({ block: 'center' });
+  addMsg(`Opened ${r.folder}: the photo is selected`);
+}
+async function setHidden(pid, digest, hidden, name) {
+  const r = await post('/api/pl/hide', { pid, digest, hidden });
+  addMsg(r.error || (hidden ? `"${name}" hidden: the slideshow skips it (it stays in the playlist)` : `"${name}" shown again in the slideshow`));
+}
 $('pllists').onclick = e => {
   const pb = e.target.closest('[data-play]'); if (pb) { playOnGo(pb.dataset.play); return; }
   const li = e.target.closest('li'); if (!li) return; selPl = li.dataset.id; lsSet('selPl', selPl); renderPlaylists(); renderLib(); };
@@ -756,7 +819,12 @@ $('pltopo').onclick = async () => {
 $('plitems').onclick = e => {
   const li = e.target.closest('li'); if (!li || li.dataset.i === undefined) return;
   const i = +li.dataset.i, b = e.target.closest('button'), l = selList().items.slice();
+  if (e.target.closest('label.hide')) {           // the Hide box: its own action, never a row click
+    if (e.target.dataset.a === 'hide') setHidden(selPl, l[i], e.target.checked, S.go.names[l[i]] || l[i]);
+    return;
+  }
   if (!b) { if (selPl === S.go.active) { post('/api/go/nav', { to: i }); showTab('right', 'tAdj'); } return; }
+  if (b.dataset.a === 'folder') { showFile(l[i]); return; }
   if (b.dataset.a === 'up') [l[i - 1], l[i]] = [l[i], l[i - 1]];
   if (b.dataset.a === 'down') [l[i + 1], l[i]] = [l[i], l[i + 1]];
   if (b.dataset.a === 'out') l.splice(i, 1);
@@ -795,11 +863,13 @@ function renderGo() {
                    portrait: ['Portrait only', 'a video stored on the Portrait: shown live only with that Portrait tethered (HDMI + USB); stepping skips it otherwise'] };
     const sv = STAT[p.status] || [p.status, ''];
     const lp = p.loop, LS = { ready: ['🔁', 'ready'], making: [`🔁 ${lp && lp.done}/${lp && lp.total}`, 'being made'], queued: ['🔁…', 'waiting to be made'], waiting: ['🔁…', 'made when it plays live'], error: ['🔁⚠', 'failed: ' + (lp && lp.error)] };
-    const st = (lp ? ` <span class="chip${lp.state === 'error' ? ' error' : lp.state === 'ready' ? ' ready' : ' busy'}" title="loop effect: ${esc(lp.label)}, ${esc((LS[lp.state] || ['', lp.state])[1])}">${(LS[lp.state] || ['🔁'])[0]}</span>` : '') +
+    const rf = p.render;
+    const st = (rf ? ` <span class="chip${rf.state === 'error' ? ' error' : rf.state === 'ready' ? ' ready' : ' busy'}" title="still effect: ${esc(rf.label)}${rf.params && rf.params.expression ? ' (' + esc(rf.params.expression) + ')' : ''}, ${rf.state === 'ready' ? 'made' : rf.state === 'error' ? 'failed: ' + esc(rf.error || '') : 'being made'}">${rf.state === 'error' ? '🙂⚠' : '🙂'}</span>` : '') +
+      (lp ? ` <span class="chip${lp.state === 'error' ? ' error' : lp.state === 'ready' ? ' ready' : ' busy'}" title="loop effect: ${esc(lp.label)}, ${esc((LS[lp.state] || ['', lp.state])[1])}">${(LS[lp.state] || ['🔁'])[0]}</span>` : '') +
       (p.from === 'quilt' ? ' <span class="chip" title="made from a Looking Glass quilt">quilt</span>' : '') + (p.status === 'ready' ? '' : p.status === 'error' ? ` <span class="chip error" title="Error: ${esc(p.error || '')}">⚠</span>` : ` <span class="chip busy" title="${sv[1]}">${sv[0]}</span>`);
-    return `<li draggable="true" data-i="${i}" class="${i === g.index ? 'cur' : ''}"><span class="n">${i + 1}</span>${rowThumb(p.digest)}${p.dv ? '' : `<img class="dmini" loading="lazy" src="/api/depththumb?d=${encodeURIComponent(p.digest)}" alt="" title="depth (white = near)" onerror="this.style.visibility='hidden'">`}
-      <span class="t" title="${esc(p.name)}\n${esc(p.source)}\n(click to show)">${esc(p.name)}</span>${st ? `<span class="st">${st}</span>` : ''}
-      <button data-a="copy" title="copy the file name">⧉</button><button data-a="up" title="move up (earlier in the order; you can also drag the row)" ${i ? '' : 'disabled'}>↑</button><button data-a="down" title="move down (later in the order; you can also drag the row)" ${i < pl.length - 1 ? '' : 'disabled'}>↓</button><button data-a="out" title="Remove from the slideshow">✕</button></li>`;
+    return `<li draggable="true" data-i="${i}" class="${i === g.index ? 'cur' : ''}${p.hidden ? ' hid' : ''}"><span class="n">${i + 1}</span>${rowThumb(p.digest)}${p.dv ? '' : `<img class="dmini" loading="lazy" src="/api/depththumb?d=${encodeURIComponent(p.digest)}" alt="" title="depth (white = near)" onerror="this.style.visibility='hidden'">`}
+      <span class="t" title="${esc(p.name)}\n${esc(p.source)}\n(click to show${p.hidden ? '; hidden: the slideshow skips it' : ''})">${esc(p.name)}</span>${st ? `<span class="st">${st}</span>` : ''}
+      ${hideBox(p.hidden)}<button data-a="copy" title="copy the file name">⧉</button>${folderBtn(p.digest)}${upDown(i, pl.length)}<button data-a="out" title="Remove from the slideshow">✕</button></li>`;
   }).join('') : '<li class="muted">This playlist is empty: add photos to it, or play another one (Playlists tab).</li>';
   if ($('gopl').dataset.html !== html) { $('gopl').innerHTML = html; $('gopl').dataset.html = html; }
   renderEditor();
@@ -811,9 +881,13 @@ const ADJNONE = $('adjnone').textContent;
 
 // ---- loop effects (effects/*.py of kind 'loop'): controls built from each effect's params ----
 let LOOPFX = [], loopFor = null, loopDirty = false;
-fetch('/api/effects').then(r => r.json()).then(r => { LOOPFX = r.loop || [];
-  $('edLoop').innerHTML = '<option value="">None</option>' + LOOPFX.map(e => `<option value="${e.name}" ${e.ok ? '' : 'disabled'} title="${esc(e.ok ? e.help : e.why)}">${esc(e.label)}${e.ok ? '' : ' (not installed)'}</option>`).join('');
-  loopFor = null; if (S) renderEditor(); }).catch(() => {});
+let RENDERFX = [], renderFor = null, renderDirty = false;
+const fxOptions = list => '<option value="">None</option>' + list.map(e => `<option value="${e.name}" ${e.ok ? '' : 'disabled'} title="${esc(e.ok ? e.help : e.why)}">${esc(e.label)}${e.ok ? '' : ' (not installed)'}</option>`).join('');
+fetch('/api/effects').then(r => r.json()).then(r => { LOOPFX = r.loop || []; RENDERFX = r.render || [];
+  $('edLoop').innerHTML = fxOptions(LOOPFX);
+  $('edRender').innerHTML = fxOptions(RENDERFX);
+  loopFor = null; renderFor = null; if (S) renderEditor();
+}).catch(e => addMsg(`Couldn't list the effects: ${e.message || e}`));
 function loopParamsHtml(fx, vals) {
   return fx.params.map(p => {
     const v = vals[p.key] !== undefined ? vals[p.key] : p.default;
@@ -822,11 +896,48 @@ function loopParamsHtml(fx, vals) {
     return `<label>${esc(p.label)} <output>${v}${p.unit || ''}</output><input type="range" data-k="${p.key}" data-unit="${p.unit || ''}" min="${p.min}" max="${p.max}" step="${p.step || 1}" value="${v}"></label>`;
   }).join('');
 }
-function loopParams() {
+function fxParams(box) {
   const out = {};
-  for (const el of $('edLoopParams').querySelectorAll('[data-k]')) out[el.dataset.k] = el.type === 'checkbox' ? el.checked : el.type === 'range' ? +el.value : el.value;
+  for (const el of box.querySelectorAll('[data-k]')) out[el.dataset.k] = el.type === 'checkbox' ? el.checked : el.type === 'range' ? +el.value : el.value;
   return out;
 }
+const loopParams = () => fxParams($('edLoopParams'));
+// ---- still effects (effects/*.py of kind 'render'): change the photo once, e.g. everyone smiles ----
+function renderStillFx(cur) {
+  const rf = cur.render;
+  if (renderFor !== cur.digest) { renderFor = cur.digest; renderDirty = false; }
+  if (!renderDirty) {
+    const name = rf ? rf.name : '', fx = RENDERFX.find(e => e.name === name);
+    $('edRender').value = name;
+    const html = fx ? loopParamsHtml(fx, rf.params || {}) : '';
+    if ($('edRenderParams').dataset.html !== html) { $('edRenderParams').innerHTML = html; $('edRenderParams').dataset.html = html; }
+    $('edRenderHelp').textContent = fx ? fx.help : '';
+  }
+  $('edRenderApply').textContent = $('edRender').value ? 'Apply' : 'Remove';
+  $('edRenderApply').disabled = !$('edRender').value && !rf;
+  $('edRenderStat').textContent = !rf ? '' : renderDirty ? ' (changed: press Apply)'
+    : rf.state === 'ready' ? ' ✓ shown on the Looking Glass' : rf.state === 'making' ? ' making it now (a few seconds per face)…'
+    : rf.state === 'error' ? ' ⚠ ' + (rf.error || 'failed') : ' waiting to be made…';
+}
+$('edRender').onchange = () => {
+  renderDirty = true; const fx = RENDERFX.find(e => e.name === $('edRender').value);
+  $('edRenderParams').innerHTML = fx ? loopParamsHtml(fx, {}) : ''; $('edRenderParams').dataset.html = '';
+  $('edRenderHelp').textContent = fx ? fx.help : '';
+  if (S) renderEditor();
+};
+$('edRenderParams').addEventListener('input', e => {
+  renderDirty = true; const el = e.target;
+  if (el.type === 'range') el.previousElementSibling.textContent = el.value + (el.dataset.unit || '');
+  if (S) renderEditor();
+});
+$('edRenderApply').onclick = async () => {
+  const name = $('edRender').value;
+  const r = await post('/api/go/render', { digest: edDigest, name, params: name ? fxParams($('edRenderParams')) : null });
+  if (!r.error) renderDirty = false;
+  const p = name ? fxParams($('edRenderParams')) : {};
+  addMsg(r.error || (name ? `${$('edRender').selectedOptions[0].textContent}${p.expression ? ': ' + p.expression : ''}: making the changed photo in the background (a few seconds per face)` : 'Still effect removed from this photo'), false, $('edRenderApply'));
+  if (S) renderEditor();
+};
 function renderLoopFx(cur) {
   const lp = cur.loop;
   if (loopFor !== cur.digest) { loopFor = cur.digest; loopDirty = false; }
@@ -939,6 +1050,7 @@ function renderEditor() {
   $('adjnone').textContent = cur && cur.dv ? `"${cur.name}" is a video stored on the Portrait (no photo on this PC): nothing to adjust here. It plays as it is.` : ADJNONE;
   if (edOff) return;
   renderLoopFx(cur);
+  renderStillFx(cur);
   $('edDur').placeholder = g.interval;
   if (document.activeElement !== $('edDur')) $('edDur').value = g.durations[cur.digest] || '';
   if (document.activeElement !== $('edSway')) $('edSway').value = (g.sways || {})[cur.digest] || '';
@@ -1168,13 +1280,78 @@ function goList() { return S.go.playlist.map(p => p.digest); }
 $('addgo').onclick = () => {
   if (confirm(`Add EVERY photo in the pasted path(s) to "${selList().name}"?\n\nTo pick only some, press Cancel, then Browse.`)) doAdd('/api/go/add', { pid: selPl }, $('addgo'));
 };
+// not disabled while the dialog is open: a second click just says where the dialog is
 $('browse').onclick = async () => {
-  $('browse').disabled = true;
+  addMsg('The folder dialog is open on the PC screen…', true);
   try {
     const r = await post('/api/pickfolder');
-    if (r.path) { $('paths').value = r.path; browseTo([r.path]); }
-  } finally { $('browse').disabled = false; }
+    if (r.error) addMsg(r.error);
+    else if (r.path) { addMsg(`Showing ${r.path}`); $('paths').value = r.path; browseTo([r.path]); }
+    else addMsg('No folder picked.');
+  } catch (e) {
+    addMsg(`Couldn't show that folder: ${e.message || e}`);
+  }
 };
+
+// ---- drag and drop from Explorer onto the Add photos tab: the browser gives the files' bytes, never their
+// paths, so each photo is sent to Holodeck (this PC) and copied into library\dropped (or the copy it has reused)
+const DROP_EXT = /\.(jpe?g|png|webp)$/i;
+async function dropFiles(entries) {      // entries: DataTransferItem entries (files or folders) or Files
+  const files = [];
+  const walk = ent => new Promise(res => {
+    if (ent.isFile) ent.file(f => { files.push(f); res(); }, () => res());
+    else if (ent.isDirectory) {
+      const rd = ent.createReader(), all = [];
+      const more = () => rd.readEntries(async es => {            // a folder answers in batches
+        if (es.length) { all.push(...es); more(); } else { for (const e of all) await walk(e); res(); }
+      }, () => res());
+      more();
+    } else res();
+  });
+  for (const e of entries) { if (e instanceof File) files.push(e); else await walk(e); }
+  const pics = files.filter(f => DROP_EXT.test(f.name));
+  if (!pics.length) { addMsg(files.length ? `None of the ${files.length} dropped file(s) is a photo (JPG, PNG, WEBP).` : 'Nothing to add: drop photos or folders from Explorer.'); return; }
+  const got = [], errs = [];
+  let reused = 0;
+  for (let k = 0; k < pics.length; k++) {
+    addMsg(`Copying dropped photos into Holodeck: ${k + 1}/${pics.length}…`, true);
+    try {
+      const r = await fetch('/api/upload', { method: 'POST', headers: { 'Content-Type': 'application/octet-stream', 'X-File-Name': encodeURIComponent(pics[k].name) }, body: pics[k] }).then(x => x.json());
+      if (r.error) errs.push(r.error); else { got.push(r.path); if (r.reused) reused++; }
+    } catch (e) { errs.push(`${pics[k].name}: ${e.message || e}`); }
+  }
+  const skipped = files.length - pics.length;
+  addMsg(`${got.length} photo(s) ready to pick below` + (reused ? ` (${reused} already in Holodeck, not copied again)` : '') +
+    (skipped ? `; ${skipped} non-photo file(s) ignored` : '') + (errs.length ? `; ${errs.length} failed: ${errs.slice(0, 3).join('; ')}` : ''));
+  if (!got.length) return;
+  const low = s => String(s).toLowerCase();    // added to what is shown, not instead of it
+  const have = new Set((brPaths || []).map(low));
+  const all = [...(brPaths || []), ...got.filter(p => !have.has(low(p)))];
+  $('paths').value = all.join('\n');
+  await browseTo(all, true);
+  const want = new Set(got.map(low));          // the dropped photos come selected
+  const keys = brG.items.filter(it => want.has(low(it.path))).map(it => it.key);
+  brG.sel = new Set(keys); brG.refreshSel();
+  const k = brG.items.findIndex(it => want.has(low(it.path)));
+  const el = k >= 0 && $('brgal').querySelector(`.gt[data-k="${k}"]`);
+  if (el) el.scrollIntoView({ block: 'center' });
+}
+{
+  const zone = $('tAdd');
+  let depth = 0;                         // dragenter/leave fire for every child: count them
+  zone.addEventListener('dragenter', e => { if (e.dataTransfer && [...e.dataTransfer.types].includes('Files')) { depth++; zone.classList.add('dragover'); } });
+  zone.addEventListener('dragleave', () => { if (--depth <= 0) { depth = 0; zone.classList.remove('dragover'); } });
+  zone.addEventListener('dragover', e => { if (e.dataTransfer && [...e.dataTransfer.types].includes('Files')) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; } });
+  zone.addEventListener('drop', e => {
+    if (!e.dataTransfer || ![...e.dataTransfer.types].includes('Files')) return;   // e.g. a gallery thumbnail: not ours
+    e.preventDefault(); depth = 0; zone.classList.remove('dragover');
+    const items = [...(e.dataTransfer.items || [])].map(i => i.webkitGetAsEntry && i.webkitGetAsEntry()).filter(Boolean);
+    dropFiles(items.length ? items : [...e.dataTransfer.files]).catch(err => addMsg(`Dropping failed: ${err.message || err}`));
+  });
+  // a photo dropped anywhere else would make the browser open it and leave Holodeck: ignore those drops
+  window.addEventListener('dragover', e => { if (e.dataTransfer && [...e.dataTransfer.types].includes('Files') && !zone.contains(e.target)) { e.preventDefault(); e.dataTransfer.dropEffect = 'none'; } });
+  window.addEventListener('drop', e => { if (e.dataTransfer && [...e.dataTransfer.types].includes('Files') && !zone.contains(e.target)) { e.preventDefault(); addMsg('Drop photos on the Add photos tab (right pane).'); } });
+}
 
 // ---- thumbnail gallery with Explorer-style selection (click, Ctrl/Shift+click, drag a box, Ctrl+A, ✓ for touch) ----
 function makeGallery(root, opts) {
@@ -1479,7 +1656,12 @@ $('goint').onchange = () => post('/api/go/play', { interval: +$('goint').value }
 $('gopl').onclick = e => {
   const li = e.target.closest('li'); if (!li || li.dataset.i === undefined) return;
   const i = +li.dataset.i, b = e.target.closest('button'), l = goList();
+  if (e.target.closest('label.hide')) {           // the Hide box: its own action, never a row click
+    if (e.target.dataset.a === 'hide') setHidden(S.go.active, l[i], e.target.checked, S.go.playlist[i].name);
+    return;
+  }
   if (!b) { showTab('right', 'tAdj'); return post('/api/go/nav', { to: i }); }
+  if (b.dataset.a === 'folder') { showFile(l[i]); return; }
   if (b.dataset.a === 'copy') {
     const name = S.go.playlist[i].name;
     navigator.clipboard.writeText(name).then(() => addMsg('Copied: ' + name), () => addMsg('Copy failed; the name is: ' + name));

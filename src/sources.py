@@ -87,6 +87,33 @@ _ORIENT = {2: 'FLIP_LEFT_RIGHT', 3: 'ROTATE_180', 4: 'FLIP_TOP_BOTTOM', 5: 'TRAN
            7: 'TRANSVERSE', 8: 'ROTATE_90'}
 
 
+def turned_already(im):
+    """True when a photo's quarter-turn orientation tag (5-8) is stale: an editor turned the pixels but left
+    the camera's tag, so the camera's recorded size (EXIF PixelX/YDimension) is the pixels' size swapped.
+    Viewers that ignore the tag show such a photo upright; obeying it would turn it twice. Works on a
+    draft()-reduced image too (compares landscape/portrait, not exact sizes)."""
+    try:
+        ex = im.getexif()
+        if ex.get(0x0112, 1) not in (5, 6, 7, 8):
+            return False
+        sub = ex.get_ifd(0x8769)
+        cw, ch = int(sub.get(0xA002) or 0), int(sub.get(0xA003) or 0)
+    except Exception:
+        return False
+    if not cw or not ch or cw == ch or im.width == im.height:
+        return False
+    return (cw > ch) != (im.width > im.height)
+
+
+def upright(im):
+    """The photo the way people see it: ImageOps.exif_transpose, except for a stale quarter-turn tag
+    (turned_already), which is ignored."""
+    from PIL import ImageOps
+    if turned_already(im):
+        return im
+    return ImageOps.exif_transpose(im)
+
+
 def samsung_read(path):
     """(upright RGB photo, depth L with near = white, same size) from a Samsung Live Focus JPEG.
     The photo is the embedded one without the background blur (DualShot_1) when present. The depth

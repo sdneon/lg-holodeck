@@ -57,7 +57,7 @@ def main():
         try:
             photo, depth = sources.samsung_read(p)                 # unblurred photo, depth near = white
             if not a.sharp:
-                photo = ImageOps.exif_transpose(Image.open(p)).convert('RGB')
+                photo = sources.upright(Image.open(p)).convert('RGB')
                 depth = depth.resize(photo.size, Image.BILINEAR)
             os.makedirs(folder, exist_ok=True)
             if a.depth_only:

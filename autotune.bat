@@ -1,6 +1,6 @@
 @echo off
 rem Picks the depth model that suits this PC (speed test, no photos read) and saves it in config.json.
-rem Run once on a new PC, with Holodeck closed. Options: --budget SECONDS, --dry-run (see src\autotune.py).
+rem Run once on a new PC, with Holodeck closed (and again after tools\gpu-setup.bat or turning the graphics card on/off). Options: --budget SECONDS, --dry-run (see src\autotune.py).
 title Holodeck - autotune
 setlocal
 set "PDM=%~dp0src\"

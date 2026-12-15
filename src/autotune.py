@@ -5,7 +5,10 @@
 Times every installed Depth Anything V2 model (small -> base -> large) on this PC's best device
 (Intel GPU via OpenVINO, NVIDIA via CUDA, else the CPU) with a synthetic 12 MP picture (no photos
 are read), and keeps the largest one whose time per photo stays within --budget seconds.
-Larger = better depth, slower. Nothing is written unless a model passes; offline only.
+Larger = better depth, slower. Offline only.
+Once the graphics card option is installed (tools\\gpu-setup.bat) the models are timed on the card too:
+with it turned on in Holodeck's Settings the model is chosen by those times; turned off, autotune says
+whether turning it on is worth it. Not installed but an AMD/NVIDIA card is present: it says so.
 """
 import argparse, datetime, gc, json, os, statistics, sys, time
 
@@ -43,10 +46,21 @@ def test_picture():
     return Image.fromarray(np.clip(a, 0, 255).astype(np.uint8), 'RGB')
 
 
-def time_model(name, img, runs=3):
+def other_cards():
+    """Names of AMD / NVIDIA graphics cards (for the hint to install the graphics card option), or []."""
+    import subprocess
+    try:
+        out = subprocess.run(['powershell', '-NoProfile', '-Command', '(Get-CimInstance Win32_VideoController).Name'],
+                             capture_output=True, text=True, timeout=20, creationflags=0x08000000).stdout
+    except Exception:  # noqa: BLE001
+        return []
+    return [n.strip() for n in out.splitlines() if any(k in n.lower() for k in ('amd', 'radeon', 'nvidia', 'geforce'))]
+
+
+def time_model(name, img, runs=3, dml=False):
     import depthmap
     t = time.time()
-    proc, net = depthmap.load(name)
+    proc, net = depthmap.load(name, dml=dml)
     load_s = time.time() - t
     depthmap.to_gray(depthmap.predict(proc, net, img))  # warm-up (GPU kernels)
     times = []
@@ -86,7 +100,57 @@ def main():
     if not cands:
         sys.exit('No depth model installed; nothing changed.')
 
+    try:
+        import gpu
+    except ImportError:                                     # a build without the graphics card option
+        gpu = None
     img = test_picture()
+    print('\nOn the processor (or an Intel GPU):')
+    results, best, device = run_pass(cands, img, a.budget, dml=False)
+    # the graphics card (DirectML): timed only once it is installed (tools\gpu-setup.bat)
+    gres, gbest, on = {}, None, bool(gpu and gpu.wanted())
+    if gpu is None:
+        pass
+    elif gpu.installed():
+        if gpu.activate(force=True):
+            print('\nOn the graphics card (DirectML)%s:' % ('' if on else ', which is turned off in Holodeck\'s Settings'))
+            gres, gbest, _ = run_pass(cands, img, a.budget, dml=True)
+        else:
+            print('\nGraphics card option installed but not usable: %s' % gpu.why)
+    else:
+        cards = other_cards()
+        if cards:
+            print('\nGraphics card found (%s): tools\\gpu-setup.bat lets Holodeck use it for depth maps and face'
+                  ' effects, several times faster (opt-in); then run autotune again.' % ', '.join(cards))
+
+    if not best:
+        best = cands[0]
+        print('No model met the budget on the processor; the fastest one is %s.' % best)
+    use_card = bool(on and gbest)
+    chosen = gbest if use_card else best
+    print()
+    if gbest and not on:
+        faster = results.get(gbest, {}).get('seconds_per_photo')
+        gper = gres[gbest]['seconds_per_photo']
+        if ORDER.index(gbest) > ORDER.index(best) or (faster and faster >= 1.5 * gper):
+            print('Recommended: turn on the graphics card (Holodeck -> Settings -> "Use the graphics card", restart'
+                  ' Holodeck), then run autotune again: %s at %.2f s per photo there, against %s at %.2f s now.'
+                  % (gbest, gper, best, results[best]['seconds_per_photo'] if 'seconds_per_photo' in results.get(best, {}) else float('nan')))
+            print()
+    print('Chosen model: %s%s' % (chosen, ' (on the graphics card)' if use_card else ''))
+    if a.dry_run:
+        print('(dry run: config.json not changed)')
+        return
+    save(chosen, {'date': datetime.date.today().isoformat(), 'device': 'dml' if use_card else device,
+                  'budget_seconds': a.budget, 'results': results, 'results_graphics_card': gres or None})
+    print('Saved to %s' % paths.CONFIG)
+    if chosen != paths.MODEL:
+        print('Restart Holodeck to use it. Depth maps and Go frames are then made again with %s,'
+              ' once per photo, in the background.' % chosen)
+
+
+def run_pass(cands, img, budget, dml):
+    """Times the models smallest first and stops at the first that is too slow: (results, best, device)."""
     results, best, device = {}, None, None
     for name in cands:
         need = model_gb(name) * 3 + 1                       # weights + conversion/inference headroom
@@ -98,33 +162,23 @@ def main():
         print('%-10s loading (the first time on a PC it is prepared for the GPU, which can take minutes)...'
               % name, flush=True)
         try:
-            load_s, per, device = time_model(name, img)
+            load_s, per, device = time_model(name, img, dml=dml)
         except BaseException as e:                          # noqa: BLE001 - incl. sys.exit from load()
             print('%-10s failed: %s' % (name, e))
             results[name] = {'failed': str(e)[:200]}
             break
-        ok = per <= a.budget
+        if dml and device != 'dml':                         # e.g. no graphics-card copy of this model
+            print('%-10s not on the graphics card (run tools\\gpu-setup.bat again)' % name)
+            results[name] = {'failed': 'no graphics-card copy'}
+            continue
+        ok = per <= budget
         results[name] = {'seconds_per_photo': round(per, 2), 'load_seconds': round(load_s, 1)}
-        print('%-10s %.2f s per photo on %s  %s' % (name, per, device, 'OK' if ok else 'too slow (budget %.1f s)' % a.budget))
+        print('%-10s %.2f s per photo on %s  %s' % (name, per, device, 'OK' if ok else 'too slow (budget %.1f s)' % budget))
         if ok:
             best = name
         else:
             break                                           # larger ones are slower still
-
-    if not best:
-        best = cands[0]
-        print('No model met the budget; using the fastest one, %s.' % best)
-    print()
-    print('Chosen model: %s' % best)
-    if a.dry_run:
-        print('(dry run: config.json not changed)')
-        return
-    save(best, {'date': datetime.date.today().isoformat(), 'device': device, 'budget_seconds': a.budget,
-                'results': results})
-    print('Saved to %s' % paths.CONFIG)
-    if best != paths.MODEL:
-        print('Restart Holodeck to use it. Depth maps and Go frames are then made again with %s,'
-              ' once per photo, in the background.' % best)
+    return results, best, device
 
 
 if __name__ == '__main__':

@@ -2,7 +2,9 @@
 
 Each module has an EFFECT dict (name, label, kind, version, params) and the function(s) of its kind:
   live    live(params, ctx) -> Live or None     moves the finished frame on the window, nothing re-rendered
-  render  apply(photo, depth, params, ctx)      (planned) changes photo / depth before the frame is made
+  render  apply(photo, depth, params, ctx)      changes the prepared (cropped, fitted) photo / depth before the
+                                                frame is made: -> (photo, depth) or (photo, depth, note);
+                                                made once per photo + settings and cached
   loop    frames(photo, depth, params, ctx)     a short loop of frames, made once per photo and cached
 An effect may also have available() -> (True, '') or (False, why), e.g. when it needs a separate install.
 """
@@ -39,6 +41,8 @@ def registry():
                     raise ValueError('a live effect needs live(params, ctx)')
                 if meta['kind'] == 'loop' and not callable(getattr(mod, 'frames', None)):
                     raise ValueError('a loop effect needs frames(photo, depth, params, ctx)')
+                if meta['kind'] == 'render' and not callable(getattr(mod, 'apply', None)):
+                    raise ValueError('a render effect needs apply(photo, depth, params, ctx)')
             except Exception as e:  # noqa: BLE001 - one bad plugin must not stop the app
                 print('effect %s not loaded: %s' % (m.name, e), file=sys.stderr)
                 continue

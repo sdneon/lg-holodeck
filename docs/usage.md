@@ -93,6 +93,8 @@ To move them, copy `config.example.json` to `config.json` and keep the lines you
 
 **Depth model per PC (`autotune.bat`):** with the app closed, it times each installed model on this PC's GPU or CPU with a made-up test picture (no photos are read), keeps the largest one that makes a depth map within 4 s, and saves it in `config.json`. Options: `--budget 8` (allow slower), `--dry-run`. After a change, restart the app; depth maps and live pictures are made again, once per photo, in the background.
 
+**Graphics card (optional, off by default):** with the app closed, run `tools\gpu-setup.bat` once (about 30 MB download, then a few minutes preparing the models). Then turn it on in the app under **Settings** (bottom of the page) → "Use the graphics card", and restart the app: depth maps then run on any DirectX 12 graphics card (AMD, NVIDIA, Intel) through DirectML, several times faster. Run `autotune.bat` again afterwards: it times the models on the card too and can then pick a larger, better model. It stays off until you turn it on, because a graphics card that hangs can freeze the PC.
+
 **Larger models** (optional, better edges, slower): `tools\depthmap.bat --download da2-base` or `da2-large`. **Their licence is CC-BY-NC-4.0: non-commercial use only.** The default `da2-small` is Apache-2.0. The first GPU use of a model prepares it (minutes; da2-large also ~1.3 GB more on disk).
 
 **GPU:** an Intel GPU is used through OpenVINO when present, an NVIDIA GPU through CUDA if you install a CUDA build of PyTorch yourself; otherwise the CPU. AMD GPUs are not supported (no backend).

@@ -20,7 +20,7 @@ The app runs a small local web page as its control panel (in your browser, on `1
 
 - Windows 10 or 11, 64-bit. About 1.5 GB of disk for the runtime and model.
 - A Looking Glass Go connected by USB-C, or a Looking Glass Portrait connected by HDMI plus its USB cable (either appears as a second display). The Portrait's standalone mode needs only its USB cable.
-- Any CPU works; an Intel GPU (via OpenVINO) or an NVIDIA GPU makes depth faster. AMD GPUs run on the CPU.
+- Any CPU works; an Intel GPU (via OpenVINO) or an NVIDIA GPU makes depth faster. Optionally, any DirectX 12 graphics card (AMD included) via DirectML: run `tools\gpu-setup.bat`, then turn it on in Settings (off by default).
 
 ## Install
 
