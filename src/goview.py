@@ -57,10 +57,19 @@ user32.GetRawInputData.argtypes = [w.HANDLE, w.UINT, ctypes.c_void_p, ctypes.POI
 user32.GetRawInputDeviceInfoW.argtypes = [w.HANDLE, w.UINT, ctypes.c_void_p, ctypes.POINTER(w.UINT)]
 
 
+GEN1_HID = 'VID_04D8&PID_EF7E'               # 1st-gen Looking Glass (8.9", 15.6" Large): joystick page
+# its 4 buttons as a bit mask in the report's first byte after the id: ■ ◀ ▶ ● (order confirmed on the Large,
+# 2026-12-16: ◀ previous, ▶ next, ● play/pause; ■ = Compare with default, on / off: app.go_key)
+GEN1_BUTTONS = {0x01: 'square', 0x02: 'left', 0x04: 'right', 0x08: 'space'}
+_gen1_mask = [0]
+
+
 def listen_go_buttons(hwnd):
-    """The Go's Next / Play-Pause / Previous buttons arrive as WM_INPUT at hwnd, even unfocused."""
-    rid = RAWINPUTDEVICE(0x0C, 0x01, RIDEV_INPUTSINK, hwnd)
-    return bool(user32.RegisterRawInputDevices(ctypes.byref(rid), 1, ctypes.sizeof(rid)))
+    """The Go's Next / Play-Pause / Previous buttons (consumer page) and a 1st-gen unit's four buttons
+    (joystick) arrive as WM_INPUT at hwnd, even unfocused."""
+    rids = (RAWINPUTDEVICE * 2)(RAWINPUTDEVICE(0x0C, 0x01, RIDEV_INPUTSINK, hwnd),
+                                RAWINPUTDEVICE(0x01, 0x04, RIDEV_INPUTSINK, hwnd))
+    return bool(user32.RegisterRawInputDevices(rids, 2, ctypes.sizeof(RAWINPUTDEVICE)))
 
 
 def go_button(lparam):
@@ -78,10 +87,22 @@ def go_button(lparam):
     n = w.UINT(512)
     name = ctypes.create_unicode_buffer(512)
     user32.GetRawInputDeviceInfoW(hdr.hDevice, RIDI_DEVICENAME, name, ctypes.byref(n))
-    if GO_HID not in name.value.upper():
-        return None
+    dev = name.value.upper()
     size, count = ctypes.cast(ctypes.addressof(buf) + hs, ctypes.POINTER(w.DWORD))[0:2]
     data = buf.raw[hs + 8: hs + 8 + size * count]
+    if GEN1_HID in dev:
+        # every report carries the whole mask (also the answers to calibration reads): act on new presses
+        pressed = None
+        for i in range(0, len(data) - 1, max(1, size)):
+            mask = data[i + 1] & 0x0F
+            new = mask & ~_gen1_mask[0]
+            _gen1_mask[0] = mask
+            for bit, nm in GEN1_BUTTONS.items():
+                if new & bit:
+                    pressed = nm
+        return pressed
+    if GO_HID not in dev:
+        return None
     if len(data) < 3:
         return None
     return GO_BUTTONS.get(data[1] | data[2] << 8)            # report: id, usage (16 bit), 0 = released

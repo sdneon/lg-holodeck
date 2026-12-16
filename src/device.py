@@ -42,6 +42,23 @@ def is_portrait_calib(c):
     return (int(c.get('screenW', 0)), int(c.get('screenH', 0))) == (1536, 2048)
 
 
+def calib_kind(c):
+    """'portrait' | 'gen1' (1st-generation, landscape: 8.9" or 15.6" Large) | 'go'."""
+    if is_portrait_calib(c):
+        return 'portrait'
+    if c.get('gen1') or int(c.get('screenW', 0)) > int(c.get('screenH', 0)):
+        return 'gen1'
+    return 'go'
+
+
+def calib_name(c):
+    """The device's name in messages: Go | Portrait | Large (15.6") | Looking Glass (other 1st gen)."""
+    kind = calib_kind(c)
+    if kind == 'gen1':
+        return 'Large' if int(c.get('screenW', 0)) == 3840 else 'Looking Glass'
+    return 'Portrait' if kind == 'portrait' else 'Go'
+
+
 def is_portrait(root):
     return os.path.isfile(os.path.join(root, CALIB)) and os.path.isfile(os.path.join(root, 'playlist.m3u'))
 

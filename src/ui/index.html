@@ -100,6 +100,10 @@ ol li img.dmini { width:22px; height:30px; opacity:.9; }
 .cropbox img { width:100%; display:block; border-radius:6px; background:var(--chip); }
 .cropwin { position:absolute; border:2px solid #fff; box-shadow:0 0 0 9999px rgba(0,0,0,.45); cursor:move; border-radius:2px; }
 .cropbox { overflow:hidden; border-radius:6px; cursor:crosshair; }
+/* side bars (fit 'pad'): the previews sit in the screen's shape, black where the Looking Glass shows bars */
+.scrbox.pad { display:flex; align-items:center; justify-content:center; background:#000; border-radius:6px; overflow:hidden; }
+.scrbox.pad .depthimg { min-height:0; }
+.goed.land .pics2 figure { width:300px; }   /* a wide screen (1st gen): wider previews */
 .picktoggle { display:flex; gap:4px; margin-top:4px; }
 .picktoggle button { padding:1px 8px; font-size:12px; }
 .picktoggle button.on { background:var(--accent); color:#fff; border-color:var(--accent); }
@@ -161,6 +165,15 @@ main.hide-left .paneshow[data-p="left"], main.hide-right .paneshow[data-p="right
 .panehide { margin-left:auto; border-radius:6px !important; border-bottom:1px solid var(--line) !important; font-weight:normal !important; padding:3px 10px !important; align-self:center; }
 .gal.max { position:fixed; inset:8px; z-index:50; background:var(--panel); box-shadow:0 8px 40px rgba(0,0,0,.4); display:flex; flex-direction:column; margin:0; }
 .gal.max .gitems { max-height:none; flex:1; }
+.gmenu { position:fixed; z-index:100; display:flex; flex-direction:column; gap:2px; padding:5px; background:var(--panel); border:1px solid var(--line); border-radius:8px; box-shadow:0 8px 28px rgba(0,0,0,.5); min-width:190px; }
+.gmenu[hidden] { display:none; }
+.gmenu button { text-align:left; border:none; background:transparent; padding:6px 10px; }
+.gmenu button:hover:not(:disabled) { background:var(--chip); }
+.gmenu button.primary { font-weight:700; color:var(--accent); background:transparent; }
+.gmenu hr { border:none; border-top:1px solid var(--line); margin:3px 0; width:100%; }
+/* a zero-height strip that sticks under the page header while the gallery is on screen: holds the floating main button */
+.gfloat { position:sticky; top:var(--hdr, 56px); height:0; z-index:3; }
+.gfloat button { position:absolute; right:10px; top:8px; box-shadow:0 4px 16px rgba(0,0,0,.45); font-weight:700; }
 body.galmax { overflow:hidden; }
 .gmax { font-weight:600; }
 .gt.cur { box-shadow:inset 0 0 0 2px var(--ok); }
@@ -171,6 +184,10 @@ body.galmax { overflow:hidden; }
 .gt:hover { background:var(--chip); }
 .gt.sel { border-color:var(--accent); background:rgba(80,130,240,.18); }
 .gt img { width:100%; aspect-ratio:3/4; object-fit:cover; border-radius:5px; background:var(--chip); display:block; pointer-events:none; }
+/* a landscape photo (img.land, set on load for every picture): shown whole and wide, not cropped to portrait */
+.gt img.land, .card img.land, .pics img.land { object-fit:contain; background:#000; }
+ol li img.land { width:40px; height:30px; margin:5px 0; }
+ol li img.dmini.land { width:30px; height:22px; margin:4px 0; }
 .gt .gn { font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; margin-top:3px; }
 .gt .gb { position:absolute; top:8px; right:8px; left:36px; display:flex; flex-direction:column; align-items:flex-end; gap:2px; pointer-events:none; z-index:1; }
 .gt .gb .chip { font-size:10px; padding:0 5px; background:rgba(0,0,0,.62); color:#fff; box-shadow:0 0 0 1px rgba(255,255,255,.25); white-space:nowrap; }
@@ -194,6 +211,7 @@ body.galmax { overflow:hidden; }
 .sliders { max-width:440px; }
 #edcmp { font-size:14px; padding:6px 12px; }
 .btncol { display:flex; flex-direction:column; align-items:flex-start; gap:4px; margin-top:6px; }
+.btncol .resets { display:flex; flex-wrap:wrap; gap:4px; }   /* the three resets side by side */
 #edcmp.on { background:var(--warn); color:#000; border-color:var(--warn); font-weight:700; }
 @media (max-width:700px) { .edbody { grid-template-columns:1fr; } .edpics .pics2 figure { width:150px; } }
 .log pre { margin:0; max-height:220px; overflow:auto; font:12px/1.45 ui-monospace, Consolas, monospace; color:var(--muted); white-space:pre-wrap; }
@@ -331,7 +349,7 @@ details summary { cursor:pointer; color:var(--muted); margin-top:12px; }
       <div class="edhead"><b>Adjust this photo</b> <span id="edname" class="muted"></span></div>
       <div class="edstatus" id="edstat"></div>
       <div class="row" style="margin-bottom:8px">
-        <label class="small"><input type="checkbox" id="autoupd" checked> Update the Looking Glass automatically</label>
+        <label title="on: every change is sent to the Looking Glass at once (its frame is made again and shown when ready). Off: changes wait until you press Apply"><input type="checkbox" id="autoupd" checked> Auto-update to LG</label>
         <button class="primary" id="edapply" hidden>Apply</button>
         <label class="small" title="how long this photo stays on the Looking Glass while the slideshow plays; empty = the slideshow's time (Live tab)">Show for <input id="edDur" type="number" min="2" step="1" style="width:64px"> s</label>
         <button id="edvcopy" title="adds this photo again right after it in the playlist, with its own crop, depth, time and sway (starts as a copy of these settings). The file is not copied. Remove a copy like any playlist photo.">⧉ Virtual copy</button>
@@ -339,19 +357,19 @@ details summary { cursor:pointer; color:var(--muted); margin-top:12px; }
       <div class="edbody">
         <div class="edpics">
         <div class="pics2">
-          <figure><div class="cropbox" id="cropbox" title="drag the frame to choose what the Looking Glass shows; click (without dragging) on the subject to keep it still">
+          <figure><div class="scrbox" id="cropscr"><div class="cropbox" id="cropbox" title="drag the frame to choose what the Looking Glass shows; click (without dragging) on the subject to keep it still">
             <img id="edphoto" alt="" draggable="false"><div class="cropwin" id="cropwin"></div><div class="band" id="cropband" hidden></div>
-          </div><figcaption id="photocap">Photo: drag frame to crop · Shift+drag = new crop · click = focus</figcaption></figure>
-          <figure><img id="eddepth" alt="" class="depthimg"><figcaption>Depth: white = near · <span style="color:#e44">red = cut off</span></figcaption>
+          </div></div><figcaption id="photocap">Photo: drag frame to crop · Shift+drag = new crop · click = focus</figcaption></figure>
+          <figure><div class="scrbox" id="depthscr"><img id="eddepth" alt="" class="depthimg"></div><figcaption>Depth: white = near · <span style="color:#e44">red = cut off</span></figcaption>
             <label class="small" title="for depth maps made by tools that store near = dark (the hologram looks inside out: the background pops forward). Samsung Portrait photos are already handled."><input type="checkbox" id="edInv"> Invert depth</label></figure>
         </div>
         <div class="btncol">
-          <label class="small" title="Crop: fill the Looking Glass's tall screen by cutting off the sides. Stretch: show the whole photo (or the zoomed frame) squeezed into the screen's shape">Fit to the screen
-            <select id="edFit"><option value="crop">Crop to fill</option><option value="stretch">Stretch to fit (whole photo)</option></select></label>
+          <label title="Crop: fill the Looking Glass's screen by cutting off what doesn't fit. Side bars: the whole photo (or the zoomed frame) in its own shape, with black bars beside it (the 1st-gen Looking Glass's default: a tall photo on its wide screen). Stretch: the whole photo squeezed into the screen's shape">Fit to the screen
+            <select id="edFit"><option value="crop">Crop to fill</option><option value="pad">Whole photo, side bars</option><option value="stretch">Stretch to fit (whole photo)</option></select></label>
           <button id="edcmp" title="click: the Looking Glass shows this photo with default settings (no effects); click again: back to your edit">Compare with default</button>
-          <button id="edcrop" title="the whole photo again (crop zoom 1, centred)">Reset crop</button>
+          <div class="resets"><button id="edcrop" title="the whole photo again (crop zoom 1, centred)">Reset crop</button>
           <button id="edresetkc" title="depth, softening, still point, blur, boosts, invert… back to defaults; keeps its crop and its effects (sway, loop) and display time">Reset all but crop</button>
-          <button id="edreset" title="everything back to defaults, crop included; keeps its effects (sway, loop) and display time">Reset all</button></div>
+          <button id="edreset" title="everything back to defaults, crop included; keeps its effects (sway, loop) and display time">Reset all</button></div></div>
         </div>
         <div class="sliders">
           <label>Depth <output id="vDepth"></output><input id="sDepth" type="range" min="0" max="0.3" step="0.01"></label>
@@ -400,6 +418,7 @@ details summary { cursor:pointer; color:var(--muted); margin-top:12px; }
     <details id="setbox"><summary><h2 style="display:inline">Settings</h2></summary>
       <label title="depth maps and the face effects (Expression, Faces) on the graphics card through DirectML: several times faster. Off by default: a graphics card that hangs can freeze the PC. Takes effect when Holodeck restarts."><input type="checkbox" id="gpuOn"> Use the graphics card (DirectML) for depth maps and face effects</label>
       <div id="gpuStat" class="muted small"></div>
+      <label style="display:block; margin-top:10px" title="what the square button on a 1st-gen Looking Glass (e.g. the 15.6&quot; Large) does while the slideshow window is open. Its other buttons: ◀ previous, ▶ next, ● play/pause">1st-gen Looking Glass's ■ button: <select id="sqAct"></select></label>
     </details>
     <details id="logbox"><summary><h2 style="display:inline">Activity</h2> <span class="muted small">(the app's detailed log, for troubleshooting)</span></summary>
     <pre id="log"></pre></details>
@@ -407,6 +426,13 @@ details summary { cursor:pointer; color:var(--muted); margin-top:12px; }
 </main>
 <script>
 const $ = id => document.getElementById(id);
+// every picture that loads: mark landscape ones (img.land), so thumbnails show them wide instead of cropped to portrait
+const setHdr = () => document.documentElement.style.setProperty('--hdr', document.querySelector('header').offsetHeight + 'px');
+setHdr(); new ResizeObserver(setHdr).observe(document.querySelector('header'));   // floating buttons sit just under the sticky header
+document.addEventListener('load', e => {
+  const t = e.target;
+  if (t.tagName === 'IMG' && t.naturalWidth) t.classList.toggle('land', t.naturalWidth > t.naturalHeight * 1.05);
+}, true);
 let S = null, draft = null, base = null, dirty = false, planTimer = null;
 const MB = b => (b / 1e6).toFixed(1) + ' MB';
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -432,6 +458,16 @@ function gpuShow(s) {
   $('gpuStat').textContent = t;
 }
 $('setbox').addEventListener('toggle', async () => { if ($('setbox').open) gpuShow(await fetch('/api/gpu').then(r => r.json()).catch(e => ({ error: String(e) }))); });
+function sqShow() {                     // the ■ button's action (from the state; not while the list is open)
+  const g = S && S.go; if (!g || !g.squareActions || document.activeElement === $('sqAct')) return;
+  const html = g.squareActions.map(([v, t]) => `<option value="${v}">${esc(t)}</option>`).join('');
+  if ($('sqAct').dataset.html !== html) { $('sqAct').innerHTML = html; $('sqAct').dataset.html = html; }
+  $('sqAct').value = g.square;
+}
+$('sqAct').onchange = async () => {
+  const r = await post('/api/go/square', { action: $('sqAct').value });
+  addMsg(r.error || `■ button: ${$('sqAct').selectedOptions[0].textContent}`);
+};
 $('gpuOn').onchange = async () => {
   const r = await post('/api/gpu', { on: $('gpuOn').checked });
   gpuShow(r);
@@ -841,6 +877,7 @@ $('plitems').addEventListener('drop', e => {
 
 // ---- Go: the active playlist, tethered ----
 function renderGo() {
+  sqShow();
   const g = S.go, pl = g.playlist;
   const ready = pl.filter(p => p.status === 'ready').length;
   const act = g.lists.find(p => p.id === g.active); $('gocount').textContent = (act ? `"${act.name}" · ` : '') + (pl.length ? `${pl.length} photos · ${ready} ready` : '');
@@ -1033,11 +1070,24 @@ function showDepth(ready) {   // the depth preview, with the cut-off applied (re
   const url = '/api/depththumb?d=' + edDigest + '&near=' + (+$('sCut').value / 255).toFixed(3) + ($('edInv').checked ? '&inv=1' : '') + (ready === false ? '&w=1' : '');
   if (url !== depthShown) { depthShown = url; $('eddepth').src = url; }
 }
+function fitOwn() { return $('edFit').value !== 'crop'; }   // stretch / side bars: the crop keeps the photo's shape
+function screenFrame() {   // side bars: both previews sit in the screen's shape with black bars; else as before
+  const A = S.go.aspect || 0.5625, pad = $('edFit').value === 'pad';
+  $('goed').classList.toggle('land', A > 1);
+  for (const [box, inner, img] of [['cropscr', 'cropbox', 'edphoto'], ['depthscr', 'eddepth', 'eddepth']]) {
+    const b = $(box), im = $(img), ia = im.naturalWidth && im.naturalWidth / im.naturalHeight;
+    b.classList.toggle('pad', pad);
+    b.style.aspectRatio = pad ? String(A) : '';
+    $(inner).style.width = pad && ia ? Math.min(100, ia / A * 100).toFixed(2) + '%' : '';
+  }
+}
+$('eddepth').addEventListener('load', screenFrame);
 function drawCrop() {
   const img = $('edphoto'), win = $('cropwin');
   if (!img.naturalWidth) { win.style.display = 'none'; return; }
+  screenFrame();
   const W = img.clientWidth, H = img.clientHeight, ia = img.naturalWidth / img.naturalHeight;
-  const A = $('edFit').value === 'stretch' ? ia : (S.go.aspect || 0.5625);   // stretch: the frame keeps the photo's shape
+  const A = fitOwn() ? ia : (S.go.aspect || 0.5625);   // stretch / side bars: the frame keeps the photo's shape
   let w0 = ia > A ? H * A : W, h0 = ia > A ? H : W / A;
   const s = 1 / Math.max(1, +$('sZoom').value), w = w0 * s, h = h0 * s;
   const x = Math.min(Math.max(crop[0] * W - w / 2, 0), W - w), y = Math.min(Math.max(crop[1] * H - h / 2, 0), H - h);
@@ -1208,7 +1258,7 @@ let cropRect = null;
 function cropToRect(r) {
   // the crop window (the screen's shape) centred on the rectangle and just covering it
   const img = $('edphoto'), W = img.clientWidth, H = img.clientHeight, ia = img.naturalWidth / img.naturalHeight;
-  const A = $('edFit').value === 'stretch' ? ia : (S.go.aspect || 0.5625);
+  const A = fitOwn() ? ia : (S.go.aspect || 0.5625);
   const fw = (ia > A ? H * A : W) / W, fh = (ia > A ? H : W / A) / H;   // the whole-window size, as fractions
   const s = Math.min(1, Math.max(1 / 4, (r[2] - r[0]) / fw, (r[3] - r[1]) / fh));
   $('sZoom').value = 1 / s; $('vZoom').textContent = (1 / s).toFixed(2) + '×';
@@ -1353,6 +1403,30 @@ async function dropFiles(entries) {      // entries: DataTransferItem entries (f
   window.addEventListener('drop', e => { if (e.dataTransfer && [...e.dataTransfer.types].includes('Files') && !zone.contains(e.target)) { e.preventDefault(); addMsg('Drop photos on the Add photos tab (right pane).'); } });
 }
 
+// a small right-click menu: items = [{label, disabled, primary, run}] or null (a separator); closes on any click, Esc or scroll
+function galMenu(x, y, items) {
+  let m = $('gmenu');
+  if (!m) {
+    m = document.createElement('div'); m.id = 'gmenu'; m.className = 'gmenu'; document.body.appendChild(m);
+    const close = () => { m.hidden = true; };
+    document.addEventListener('pointerdown', e => { if (!m.contains(e.target)) close(); }, true);
+    document.addEventListener('keydown', e => { if (e.key === 'Escape') close(); });
+    window.addEventListener('scroll', close, true); window.addEventListener('blur', close);
+  }
+  m.innerHTML = '';
+  for (const it of items) {
+    if (!it) { m.appendChild(document.createElement('hr')); continue; }
+    const b = document.createElement('button');
+    b.textContent = it.label; b.disabled = it.disabled; if (it.primary) b.className = 'primary';
+    b.onclick = () => { m.hidden = true; it.run(); };
+    m.appendChild(b);
+  }
+  m.hidden = false;
+  const r = m.getBoundingClientRect();
+  m.style.left = Math.min(x, innerWidth - r.width - 4) + 'px';
+  m.style.top = Math.min(y, innerHeight - r.height - 4) + 'px';
+}
+
 // ---- thumbnail gallery with Explorer-style selection (click, Ctrl/Shift+click, drag a box, Ctrl+A, ✓ for touch) ----
 function makeGallery(root, opts) {
   // opts.buttons: [{ g, label(n, G), title, primary, needSel, run(selected, G) }]; opts.onReorder(keys) enables drag-to-reorder
@@ -1368,8 +1442,25 @@ function makeGallery(root, opts) {
       <label class="small muted" title="large thumbnail size">Size <input type="range" class="gsize" min="90" max="280" value="${lsGet('gsize') || 140}"></label>
       ${btns.map(b => `<button data-g="${b.g}" class="${b.primary ? 'primary' : ''}" title="${esc(b.title || '')}">${esc(b.label(0))}</button>`).join('')}
     </div>
+    <div class="gfloat"><button class="primary" hidden></button></div>
     <div class="gitems" tabindex="0"></div>`;
   const box = root.querySelector('.gitems'), bar = root.querySelector('.galbar');
+  // the main button (e.g. "Add N selected"), floating at the gallery's top right while the bar is scrolled out of view
+  const mainB = btns.find(b => b.primary), fl = root.querySelector('.gfloat button');
+  const syncFloat = () => {
+    if (!mainB) return;
+    const el = bar.querySelector(`[data-g="${mainB.g}"]`);
+    // out of view = above the sticky header's bottom (measured now: the header's height changes) while the gallery is shown
+    const gone = !!el.offsetParent && el.getBoundingClientRect().top < document.querySelector('header').getBoundingClientRect().bottom;
+    if (fl.textContent !== el.textContent) fl.textContent = el.textContent;
+    fl.title = el.title; fl.disabled = el.disabled;   // shown greyed out until something is selected
+    fl.hidden = !gone || root.classList.contains('max');
+  };
+  if (mainB) {
+    fl.onclick = () => bar.querySelector(`[data-g="${mainB.g}"]`).click();
+    window.addEventListener('scroll', syncFloat, { capture: true, passive: true });
+    window.addEventListener('resize', syncFloat);
+  }
   const G = { items: [], dirs: [], parent: null, sel: new Set(), anchor: -1 };
   const setSize = v => { box.style.setProperty('--gs', (root.classList.contains('small') ? 70 : v) + 'px'); };
   const setView = small => {                     // remembered per gallery
@@ -1387,6 +1478,7 @@ function makeGallery(root, opts) {
       const el = bar.querySelector(`[data-g="${b.g}"]`);
       el.textContent = b.label(n, G); el.disabled = (b.needSel !== false && !n) || (b.enabled && !b.enabled(n, G));
     }
+    syncFloat();
   }
   function setMax(on) {
     root.classList.toggle('max', on); document.body.classList.toggle('galmax', on);
@@ -1432,6 +1524,19 @@ function makeGallery(root, opts) {
   box.addEventListener('keydown', e => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') { G.sel = new Set(G.items.map(i => i.key)); refreshSel(); e.preventDefault(); e.stopPropagation(); }
     if (e.key === 'Escape') { if (G.sel.size) { G.sel.clear(); refreshSel(); } else if (root.classList.contains('max')) setMax(false); }
+  });
+  box.addEventListener('contextmenu', e => {     // right-click: the gallery's actions where the mouse is
+    const t = e.target.closest('.gt[data-k]');
+    if (!t && !G.sel.size) return;               // nothing to act on: the browser's own menu
+    e.preventDefault();
+    if (t && !G.sel.has(G.items[+t.dataset.k].key)) { G.sel = new Set([G.items[+t.dataset.k].key]); G.anchor = +t.dataset.k; }
+    refreshSel();
+    const acts = btns.map(b => b.g).concat(['-', 'all', 'none']);
+    galMenu(e.clientX, e.clientY, acts.map(g => {
+      if (g === '-') return null;
+      const el = bar.querySelector(`[data-g="${g}"]`);
+      return { label: el.textContent, disabled: el.disabled, primary: el.classList.contains('primary'), run: () => el.click() };
+    }));
   });
   const pos = e => { const r = box.getBoundingClientRect(); return [e.clientX - r.left + box.scrollLeft, e.clientY - r.top + box.scrollTop]; };
   let down = null, mark = null, scrollT = null;
@@ -1611,7 +1716,7 @@ $('plview').onclick = e => { const b = e.target.closest('button'); if (b) setPlV
 setPlView(lsGet('plview') || 'list');
 
 // ---- panes: hide one to give the other the full width ----
-function setHidden(pane, on) {
+function setPaneHidden(pane, on) {     // (not setHidden: that name hides a photo in a playlist)
   const m = document.querySelector('main'), other = pane === 'left' ? 'right' : 'left';
   if (on) m.classList.remove('hide-' + other);
   m.classList.toggle('hide-' + pane, on);
@@ -1619,9 +1724,9 @@ function setHidden(pane, on) {
   lsSet('hide_right', m.classList.contains('hide-right') ? '1' : '0');
   if (S) render();
 }
-for (const b of document.querySelectorAll('.panehide')) b.onclick = () => setHidden(b.dataset.p, true);
-for (const b of document.querySelectorAll('.paneshow')) b.onclick = () => setHidden(b.dataset.p, false);
-if (lsGet('hide_left') === '1') setHidden('left', true); else if (lsGet('hide_right') === '1') setHidden('right', true);
+for (const b of document.querySelectorAll('.panehide')) b.onclick = () => setPaneHidden(b.dataset.p, true);
+for (const b of document.querySelectorAll('.paneshow')) b.onclick = () => setPaneHidden(b.dataset.p, false);
+if (lsGet('hide_left') === '1') setPaneHidden('left', true); else if (lsGet('hide_right') === '1') setPaneHidden('right', true);
 let cvTimer = null;
 async function loadGoGallery() {
   clearTimeout(cvTimer);
@@ -1691,7 +1796,7 @@ $('potopl').onclick = async () => {
   if (!name) return;
   const r = await post('/api/pl/fromportrait', { mp4s: draft, name });
   if (r.error) { addMsg(r.error); return; }
-  selPl = r.id; lsSet('selPl', selPl); showTab('left', 'tPl'); setHidden('left', false);
+  selPl = r.id; lsSet('selPl', selPl); showTab('left', 'tPl'); setPaneHidden('left', false);
   addMsg(`Playlist "${name}" created: ${r.photos} photo(s)` + (r.videos ? ` + ${r.videos} video(s) kept as they are on the Portrait (💾: no photo on this PC)` : '') + '. Add photos or reorder it, then Send to Portrait.');
 };
 poll();

@@ -31,7 +31,8 @@ DEFAULTS = {'model': paths.MODEL, 'depthiness': 0.2, 'focus': 0.5}   # model: co
 # the Go's settings, chosen by eye on a Go (holo.GO_DEPTHINESS / GO_SOFTEN)
 GO_DEFAULTS = {'model': paths.MODEL, 'depthiness': 0.12, 'soften': 0.03, 'focus': 0.5,
                'crop': [0.5, 0.5, 1.0],    # centre x, centre y (fractions), scale (1 = fill the screen shape)
-               'fit': 'crop',              # 'stretch' = the crop window keeps the photo's shape, squeezed to the screen
+               'fit': 'crop',              # 'stretch' = the crop window keeps the photo's shape, squeezed to the screen;
+                                           # 'pad' = it keeps its shape, with black side (or top/bottom) bars
                'invert': False,            # the depth is near = dark: flip it
                'sharp': False,             # Samsung Portrait photo: the unblurred copy instead of the phone's blurred one
                'bokeh': 0.0,               # refocus: blur by depth distance from the sharp depth (refocus.py), 0..1
@@ -41,6 +42,9 @@ GO_DEFAULTS = {'model': paths.MODEL, 'depthiness': 0.12, 'soften': 0.03, 'focus'
                'boosts': []}               # region depth boosts: [{'box': [x0,y0,x1,y1] fractions, 'amount': a}]
 # tethered on the Portrait: its standalone videos' depth
 PORTRAIT_TETHER_DEFAULTS = dict(GO_DEFAULTS, depthiness=DEFAULTS['depthiness'])
+# 1st gen (landscape screens, mostly shown portrait photos): the whole photo with side bars by default
+GEN1_TETHER_DEFAULTS = dict(PORTRAIT_TETHER_DEFAULTS, fit='pad')
+FITS = ('crop', 'stretch', 'pad')
 
 
 import sources  # noqa: E402
@@ -92,6 +96,20 @@ DV = 'dv:'                                           # playlist item: a video on
 
 def is_dv(d):
     return isinstance(d, str) and d.startswith(DV)
+
+
+def pad_to(im, w, h, edge=False):
+    """The whole picture scaled to fit inside w x h, centred: black bars (fit 'pad'). edge=True (the depth):
+    the bars repeat the picture's edge instead, so there is no depth step at the photo's border."""
+    import numpy as np
+    from PIL import Image
+    s = min(w / im.width, h / im.height)
+    iw, ih = max(1, min(w, round(im.width * s))), max(1, min(h, round(im.height * s)))
+    a = np.asarray(im.resize((iw, ih), Image.LANCZOS))
+    x, y = (w - iw) // 2, (h - ih) // 2
+    padw = ((y, h - ih - y), (x, w - iw - x)) + ((0, 0),) * (a.ndim - 2)
+    a = np.pad(a, padw, mode='edge') if edge else np.pad(a, padw, mode='constant')
+    return Image.fromarray(a)
 
 
 class App:
@@ -157,7 +175,14 @@ class App:
         with self.lock:
             self.log_lines.append(time.strftime('%H:%M:%S ') + msg)
             del self.log_lines[:-300]
-        print(msg, flush=True)
+        try:
+            print(msg, flush=True)
+        except (UnicodeEncodeError, OSError):         # a console that can't show a character (■, some file names)
+            try:                                      # must never stop the caller: print what it can
+                enc = getattr(sys.stdout, 'encoding', None) or 'ascii'
+                print(msg.encode(enc, 'replace').decode(enc, 'replace'), flush=True)
+            except Exception:                         # noqa: BLE001 - no console at all
+                pass
 
     def save(self):
         with self.lock:
@@ -676,7 +701,7 @@ class App:
         """Show a video already on the Portrait (its first frame) in the live window; the slideshow pauses."""
         if not (self.go and self.device and self.go['serial'] == self.device['serial']):
             return 'show it live: the Portrait must be connected as a display (HDMI) too'
-        if not self.viewer.is_open:
+        if not self.go_window_open():
             self.go_open(True)
         frame, _ = self.dev_frame(name)
         with self.lock:
@@ -750,14 +775,144 @@ class App:
         self.loop_jobs = queue.Queue()               # digests whose loop effect frames are to be made
         self.loop_status = {}                        # digest -> {'state': queued|making|error, 'done', 'total', 'error', 'dir'}
         self.viewer = goview.Viewer(on_key=self.go_key)
+        self.splash = None                           # token while the "found" welcome card is on (splash_show)
         self.show = {'index': self.resume['index'], 'playing': False, 'changed': 0.0, 'shown': None}
 
     RESUME_EVERY = 60          # s: the position alone is saved at most this often while playing
+    SPLASH_SECONDS = 6         # s the "found" welcome card stays on a newly found device
+
+    def go_window_open(self):
+        """The slideshow window is open (the welcome card alone does not count)."""
+        return self.viewer.is_open and not self.splash
+
+    def splash_frame(self, serial, name, empty=False):
+        """The welcome card as a native frame for this device: text standing out in front of a flat
+        background, so it also shows the lens calibration works. empty=True: the "playlist is empty" card.
+        Cached in library\\splash."""
+        import math
+        import numpy as np
+        import holo
+        from PIL import Image, ImageDraw, ImageFilter, ImageFont
+        calib = self.calibs()[serial]
+        w, h = int(calib['screenW']), int(calib['screenH'])
+        path = os.path.join(LIB, 'splash', '%s_%dx%d_%s.png' % (serial, w, h, 'empty3' if empty else 'v3'))
+        if os.path.exists(path):
+            return np.asarray(Image.open(path).convert('RGB'))
+        # Built in layers, so text never tears or doubles between views (v1 put the text in front of a flat
+        # background in one depth map: thin letters broke into "blinds" from the side, user 2026-12-17):
+        # 1. background (dots + frame) recessed behind the screen, rendered alone (no text to smear into it);
+        # 2. a glow, then the title as a neon tube: rounded depth (edges on the screen plane, the middle of each
+        #    stroke slightly nearer, kept under ~0.7 of the stroke's half width at the outermost views);
+        # 3. the small lines flat on the screen plane (no shift in any view).
+        u = min(w, h)
+        dep = self.go_defaults(serial)['depthiness']
+        rng = np.random.default_rng(7)
+        bg = Image.new('RGB', (w, h), (10, 12, 32))
+        bp = ImageDraw.Draw(bg)
+        for _ in range(max(60, int(260 * w * h / (3840 * 2160)))):
+            x, y, r = int(rng.integers(0, w)), int(rng.integers(0, h)), max(2, int(rng.integers(3, 9)) * u // 2160)
+            v = int(rng.integers(70, 160))
+            bp.ellipse((x - r, y - r, x + r, y + r), fill=(v // 2, v // 2 + 20, v + 60))
+        m = u // 25
+        bp.rectangle((m, m, w - m, h - m), outline=(60, 90, 160), width=max(2, u // 200))
+        out = holo.render(bg, Image.new('L', (w, h), 0), calib, depthiness=dep, focus=0.5).astype(np.float32)
+
+        def font(size):
+            for f in ('segoeuib.ttf', 'arialbd.ttf', 'segoeui.ttf', 'arial.ttf'):
+                try:
+                    return ImageFont.truetype(f, size)
+                except OSError:
+                    pass
+            return ImageFont.load_default()
+
+        ft = font(u // 7)
+        small = [('Looking Glass %s found' % name, font(u // 18), (255, 255, 255)),
+                 (serial, font(u // 30), (190, 200, 225)),
+                 ('Start the slideshow from the Live tab', font(u // 30), (190, 200, 225))]
+        if empty:
+            small = [('This playlist is empty', font(u // 18), (255, 255, 255)),
+                     ('Add photos to it, or choose another playlist', font(u // 30), (190, 200, 225))]
+        lines = [('Holodeck', ft, None)] + small
+        d0 = ImageDraw.Draw(Image.new('L', (1, 1)))
+        sizes = [d0.textbbox((0, 0), t, font=f, stroke_width=2) for t, f, _ in lines]
+        gap = u // 30
+        y = (h - sum(b[3] - b[1] for b in sizes) - gap * (len(lines) - 1)) // 2
+        pos = []
+        for b in sizes:
+            pos.append(((w - (b[2] - b[0])) // 2 - b[0], y - b[1]))
+            y += b[3] - b[1] + gap
+        # the neon title
+        tm = Image.new('L', (w, h))
+        ImageDraw.Draw(tm).text(pos[0], 'Holodeck', font=ft, fill=255, stroke_width=3, stroke_fill=255)
+        a = np.asarray(tm, np.float32) / 255
+        sw = max(2, u // 63)                         # about a title stroke's half width, px
+        prof = np.sqrt(np.clip((np.asarray(tm.filter(ImageFilter.GaussianBlur(sw / 2)), np.float32) / 255 - 0.5) * 2, 0, 1)) * a
+        glow = np.asarray(tm.filter(ImageFilter.GaussianBlur(sw * 1.6)), np.float32)[..., None] / 255
+        # rainbow from left to right, its bands tilted 3 degrees (user 2026-12-17): red .. violet across the title
+        tb = ImageDraw.Draw(Image.new('L', (1, 1))).textbbox(pos[0], 'Holodeck', font=ft, stroke_width=3)
+        yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+        t = np.clip((xx - tb[0] + (yy - (tb[1] + tb[3]) / 2) * math.tan(math.radians(3))) / max(1, tb[2] - tb[0]), 0, 1)
+        hue = t * 0.8 * 6                                  # HSV hue in sixths, full saturation and value
+        rgb = np.stack([np.clip(np.abs(hue - 3) - 1, 0, 1), np.clip(2 - np.abs(hue - 2), 0, 1),
+                        np.clip(2 - np.abs(hue - 4), 0, 1)], -1)
+        del yy, xx, t, hue
+        cyan = 40 + rgb * 215                             # the tube's colour at each pixel (name kept from v2)
+        core = 255 * 0.55 + cyan * 0.45                   # the bright middle: whiter, still tinted
+        out = out * (1 - 0.6 * glow) + cyan * 0.6 * glow
+        crown = min(0.08, 1.4 * sw / max(1.0, dep * w))   # nearest depth step: outermost shift <= ~0.7 half width
+        tube = Image.fromarray(np.clip(cyan * (1 - prof[..., None] ** 2) + core * prof[..., None] ** 2, 0, 255).astype(np.uint8))
+        del rgb, cyan, core
+        tdepth = Image.fromarray(np.clip(128 + prof * crown * 255, 0, 255).astype(np.uint8))
+        tf = holo.render(tube, tdepth, calib, depthiness=dep, focus=128 / 255).astype(np.float32)
+        out = out * (1 - a[..., None]) + tf * a[..., None]
+        # the small lines, flat on the screen plane
+        sm, st = Image.new('L', (w, h)), Image.new('RGB', (w, h))
+        sp, mp = ImageDraw.Draw(st), ImageDraw.Draw(sm)
+        for (t, f, col), p in zip(small, pos[1:]):
+            sp.text(p, t, font=f, fill=col, stroke_width=2, stroke_fill=col)
+            mp.text(p, t, font=f, fill=255, stroke_width=2, stroke_fill=255)
+        s = np.asarray(sm, np.float32)[..., None] / 255
+        frame = np.clip(out * (1 - s) + np.asarray(st, np.float32) * s + 0.5, 0, 255).astype(np.uint8)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        Image.fromarray(frame).save(path)
+        return frame
+
+    def empty_show(self, serial):
+        """The "playlist is empty" card, once made, if the window still shows the empty playlist. Never raises."""
+        try:
+            frame = self.splash_frame(serial, self.go_devname(serial), empty=True)
+            if self.show['shown'] == 'empty-making' and self.go_current() is None and self.go_window_open():
+                self.viewer.set_frame(frame)
+                self.show['shown'] = 'empty'
+        except Exception as e:  # noqa: BLE001 - the black screen stays
+            self.log('could not show the empty-playlist card: %s' % e)
+            if self.show['shown'] == 'empty-making':
+                self.show['shown'] = 'empty'
+
+    def splash_show(self, found, name):
+        """Show the welcome card on a newly found device for SPLASH_SECONDS, unless the slideshow is opened
+        meanwhile (Live tab, or a button on the device). Never raises."""
+        try:
+            frame = self.splash_frame(found['serial'], name)
+            if self.viewer.is_open or self.go is not found:
+                return                               # the slideshow got there first, or it went away again
+            token = object()
+            self.splash = token
+            self.viewer.open(found['rect'])
+            self.viewer.set_frame(frame)
+            self.log('showing the welcome card on the %s' % name)
+            time.sleep(self.SPLASH_SECONDS)
+            if self.splash is token:
+                self.splash = None
+                self.viewer.close()
+        except Exception as e:  # noqa: BLE001 - a missing welcome card must never stop anything
+            self.splash = None
+            self.log('could not show the welcome card: %s' % e)
 
     def go_remember(self, force=False):
         """Window state and position, so the slideshow comes back where it was (auto-resume).
         Opening/closing is saved at once; the photo index at most every RESUME_EVERY s."""
-        self.resume = {'open': self.viewer.is_open, 'index': self.show['index']}
+        self.resume = {'open': self.go_window_open(), 'index': self.show['index']}
         last, when = self.resume_saved
         if self.resume == last:
             return
@@ -822,37 +977,70 @@ class App:
         cals = self.calibs()
         if self.go_cfg.get('last') in cals:
             return self.go_cfg['last']
-        gos = [s for s, c in cals.items() if not device.is_portrait_calib(c)]
+        gos = [s for s, c in cals.items() if device.calib_kind(c) == 'go']
         return gos[0] if len(gos) == 1 else None
 
-    def go_kind(self, serial=None):
-        """'portrait' | 'go' for a tethered serial (the calibration's screen size)."""
+    def _calib_info(self, serial):
+        """(kind, name) of a known serial: 'portrait' | 'gen1' | 'go' and Go | Portrait | Large ..."""
         serial = serial or self.go_serial()
         kinds = self.__dict__.setdefault('_kinds', {})
         if serial and serial not in kinds:
             c = self.calibs().get(serial)
             if c is None:
-                return 'go'
-            kinds[serial] = 'portrait' if device.is_portrait_calib(c) else 'go'
-        return kinds.get(serial, 'go')
+                return 'go', 'Go'
+            kinds[serial] = (device.calib_kind(c), device.calib_name(c))
+        return kinds.get(serial, ('go', 'Go'))
+
+    def go_kind(self, serial=None):
+        """'portrait' | 'gen1' | 'go' for a tethered serial (from its calibration)."""
+        return self._calib_info(serial)[0]
 
     def go_devname(self, serial=None):
-        return 'Portrait' if self.go_kind(serial) == 'portrait' else 'Go'
+        return self._calib_info(serial)[1]
 
     def go_defaults(self, serial=None):
-        return PORTRAIT_TETHER_DEFAULTS if self.go_kind(serial) == 'portrait' else GO_DEFAULTS
+        # the Portrait and the 1st gen (same 40° view cone, deeper blocks than the Go): the Portrait's depth
+        kind = self.go_kind(serial)
+        return GO_DEFAULTS if kind == 'go' else GEN1_TETHER_DEFAULTS if kind == 'gen1' else PORTRAIT_TETHER_DEFAULTS
+
+    def gen1_calibs(self):
+        """Calibrations of plugged-in 1st-generation units (read over USB once per plug-in); read
+        errors are logged once each, never raised."""
+        try:
+            import lkg_hid
+            out = lkg_hid.calibs()
+        except Exception as e:                       # noqa: BLE001 - detection must never stop the scan
+            out = [{'error': repr(e)}]
+        said = self.__dict__.setdefault('_gen1_said', set())
+        for c in out:
+            if 'error' in c and c['error'] not in said:
+                said.add(c['error'])
+                self.log('1st-gen Looking Glass on USB, but its calibration could not be read: %s' % c['error'])
+        return [dict(c, gen1=1) for c in out if 'error' not in c and c.get('screenW') and c.get('screenH')]
+
+    def gen1_hint(self, c):
+        """A 1st-gen unit is on USB but no monitor has its exact size: say how to fix it (once per plug-in)."""
+        import goview
+        key = (c.get('serial'), tuple(goview.monitors()))
+        if self.__dict__.get('_gen1_hint') == key:
+            return
+        self._gen1_hint = key
+        self.log('%s Looking Glass found on USB, but no display is set to %dx%d: in Windows display settings set '
+                 'it to %dx%d at 100%% scale' % (device.calib_name(c), c['screenW'], c['screenH'], c['screenW'], c['screenH']))
 
     def go_rescan(self):
         import goview
         found = None
         roots = device.calib_roots()
         roots.sort(key=device.is_portrait)          # both plugged in: the Go first
-        for root in roots:
-            c = device.read_calib(os.path.join(root, device.CALIB))
+        cands = [(device.read_calib(os.path.join(root, device.CALIB)), root) for root in roots]
+        cands += [(c, None) for c in self.gen1_calibs()]   # 1st gen: calibration over USB, no drive
+        for c, root in cands:
             rect = goview.find_monitor(int(c['screenW']), int(c['screenH']))
+            if not rect and root is None:
+                self.gen1_hint(c)
             if rect and c.get('serial'):
-                found = {'serial': c['serial'], 'root': root, 'rect': rect,
-                         'kind': 'portrait' if device.is_portrait_calib(c) else 'go'}
+                found = {'serial': c['serial'], 'root': root, 'rect': rect, 'kind': device.calib_kind(c)}
                 path = os.path.join(LIB, 'calib', c['serial'] + '.json')
                 if not os.path.exists(path):
                     with open(path, 'w', encoding='utf-8') as f:
@@ -881,8 +1069,11 @@ class App:
             if self.resume.get('open') and not self.viewer.is_open:
                 self.log('resuming the slideshow on the %s at photo %d' % (name, self.show['index'] + 1))
                 self.go_open(True)
+            elif not self.viewer.is_open:
+                threading.Thread(target=self.splash_show, args=(found, name), daemon=True).start()
         elif was and not found:
             self.log('%s disconnected' % self.go_devname(was['serial']))
+            self.splash = None
             self.viewer.close()
 
     # ---- playlists (on this PC) --------------------------------------------------------------
@@ -1041,9 +1232,9 @@ class App:
             src = self.go_cfg['sources'].get(d)
             if not src or not os.path.exists(src):
                 continue
-            lp = self.loop_of(d)                     # a loop effect: its own looping video
+            lp = self.loop_of(d, serial)             # a loop effect: its own looping video
             want = {'name': lp[0].EFFECT['name'], 'params': lp[1]} if lp else None
-            rf = self.render_of(d)                   # a still effect (expression): in the video too
+            rf = self.render_of(d, serial)           # a still effect (expression): in the video too
             want_r = {'name': rf[0].EFFECT['name'], 'params': rf[1]} if rf else None
             fd = file_digest(src)                    # items are keyed by the file (a virtual copy shares it)
             with self.lock:                          # a video of this photo already on the Portrait (any depth settings,
@@ -1065,21 +1256,57 @@ class App:
         self.log('"%s" for the Portrait: %d video(s), converting the missing ones' % (p['name'], len(mp4s)))
         return mp4s, None
 
+    # ---- per-photo edits, one set per screen shape: 'settings' = tall (Go, Portrait), 'settings_wide' = 1st gen.
+    # A wide set starts as the tall one without crop and fit (their meaning differs on a wide screen); after its
+    # first edit on a wide screen the photo has its own wide set. Display time and sway stay shared.
+    WIDE_FRESH = ('crop', 'fit')
+
+    def is_wide(self, serial=None):
+        return self.go_kind(serial or self.go_serial()) == 'gen1'
+
+    def go_sets(self, serial=None):
+        """The {digest: own settings} dict of this device's screen shape (created if missing), to write to."""
+        return self.go_cfg.setdefault('settings_wide' if self.is_wide(serial) else 'settings', {})
+
+    def go_own(self, digest, serial=None):
+        """This photo's own settings on this device's screen shape ({} = defaults). Read only."""
+        if self.is_wide(serial):
+            wide = self.go_cfg.get('settings_wide', {})
+            if digest in wide:
+                return wide[digest]
+            return {k: v for k, v in self.go_cfg.get('settings', {}).get(digest, {}).items() if k not in self.WIDE_FRESH}
+        return self.go_cfg.get('settings', {}).get(digest, {})
+
+    def go_own_edit(self, digest, serial=None):
+        """This photo's own settings to change (call with self.lock): a wide set is started from go_own."""
+        sets = self.go_sets(serial)
+        if digest not in sets:
+            sets[digest] = json.loads(json.dumps(self.go_own(digest, serial)))
+        return sets
+
+    def go_tidy(self, sets, digest):
+        """After an edit: an empty tall set is dropped (= defaults); an empty wide one is kept, since dropping it
+        would bring back the tall edits."""
+        if not sets.get(digest, True) and sets is not self.go_cfg.get('settings_wide'):
+            sets.pop(digest, None)
+
     def go_settings(self, digest, serial=None):
-        return dict(self.go_defaults(serial), **self.go_cfg.get('settings', {}).get(digest, {}))
+        return dict(self.go_defaults(serial), **self.go_own(digest, serial))
 
     def go_frame(self, digest, serial=None, defaults=False):
         serial = serial or self.go_serial()
         base = self.go_defaults(serial)
         s = dict(base) if defaults else self.go_settings(digest, serial)
         s.pop('loop', None)                          # a loop effect has its own frames (loop_dir), never the still's
-        rf = self.render_of(digest) if not defaults else None
+        rf = self.render_of(digest, serial) if not defaults else None
         s.pop('render', None)
         if rf:                                       # a still effect changes the picture: only then in the key
             s['render'] = [rf[0].EFFECT['name'], rf[0].EFFECT.get('version', 1), rf[1]]
         for k in ('crop', 'fit', 'invert', 'sharp', 'bokeh', 'sharpat', 'pop', 'near', 'boosts'):  # added later: at their defaults, older frames stay valid
-            if s[k] == base[k]:
+            if s[k] == base[k] and not (k == 'fit' and base[k] == 'pad'):
                 del s[k]
+        # 'pad' is always in the key: it became the 1st gen's default after frames had been made there with the
+        # then-default crop under the same name, so those stale cropped frames were shown for "side bars" (r195)
         src = self.go_cfg['sources'].get(digest)
         route = src and self.kind(src, s.pop('source', 'auto'))
         if route == 'quilt':
@@ -1165,23 +1392,26 @@ class App:
                 th = depth.copy(); th.thumbnail((320, 427))
                 th.save(os.path.join(LIB, 'thumbs', 'zb_%s.png' % digest))
             w, h = int(calib['screenW']), int(calib['screenH'])
-            stretch = s['fit'] == 'stretch'
-            box = holo.crop_box(photo.width, photo.height, photo.width / photo.height if stretch else w / h, *s['crop'])
-            dbox = holo.crop_box(depth.width, depth.height, depth.width / depth.height if stretch else w / h, *s['crop'])
+            own = s['fit'] in ('stretch', 'pad')     # the crop window keeps the photo's shape
+            box = holo.crop_box(photo.width, photo.height, photo.width / photo.height if own else w / h, *s['crop'])
+            dbox = holo.crop_box(depth.width, depth.height, depth.width / depth.height if own else w / h, *s['crop'])
             pc, dc = photo.crop(box), depth.crop(dbox)
-            fit = (lambda im: im.resize((w, h), Image.LANCZOS)) if stretch else (lambda im: holo.fit_image(im, w, h))
-            mem[k] = (fit(pc), fit(dc), photo.width / max(1, pc.width))
+            if s['fit'] == 'pad':
+                mem[k] = (pad_to(pc, w, h), pad_to(dc, w, h, edge=True), photo.width / max(1, pc.width))
+            else:
+                fit = (lambda im: im.resize((w, h), Image.LANCZOS)) if own else (lambda im: holo.fit_image(im, w, h))
+                mem[k] = (fit(pc), fit(dc), photo.width / max(1, pc.width))
         photo, depth, ratio = mem[k]
-        if s.get('render') and digest in self.go_cfg.get('settings', {}):
+        if s.get('render') and self.go_own(digest, serial):
             photo, depth = self.render_apply(digest, serial, k, photo, depth)
         return photo, depth, ratio
 
     # ---- render effects: change the still once (effects/*.py of kind 'render'), cached in library\fx ----
-    def render_of(self, digest):
+    def render_of(self, digest, serial=None):
         """(effect module, clean params) of the photo's still effect, or None."""
         if is_dv(digest):
             return None
-        rf = self.go_cfg.get('settings', {}).get(digest, {}).get('render')
+        rf = self.go_own(digest, serial).get('render')
         mod = rf and effects.get(rf.get('name'))
         if not mod or mod.EFFECT['kind'] != 'render':
             return None
@@ -1191,7 +1421,7 @@ class App:
         """The prepared photo (+ depth) through the photo's still effect, cached on disk per prepared picture
         + effect + params (the slow face work runs once). Raises if the effect can't run (shown as ⚠)."""
         from PIL import Image
-        rf = self.render_of(digest)
+        rf = self.render_of(digest, serial)
         if not rf:
             return photo, depth
         mod, params = rf
@@ -1235,14 +1465,13 @@ class App:
             if not ok:
                 return why
         with self.lock:
-            all_ = self.go_cfg.setdefault('settings', {})
-            cur = all_.setdefault(digest, {})
+            all_ = self.go_own_edit(digest)
+            cur = all_[digest]
             if name:
                 cur['render'] = {'name': name, 'params': effects.clean(name, params)}
             else:
                 cur.pop('render', None)
-                if not cur:
-                    all_.pop(digest, None)
+                self.go_tidy(all_, digest)
         self.go_errors.pop(digest, None)
         self.go_save()
         self.go_queue(digest, priority=0)
@@ -1282,7 +1511,7 @@ class App:
         """(effect module, clean params) of the photo's loop effect, or None."""
         if is_dv(digest):
             return None
-        lp = self.go_cfg.get('settings', {}).get(digest, {}).get('loop')
+        lp = self.go_own(digest, serial).get('loop')
         mod = lp and effects.get(lp.get('name'))
         if not mod or mod.EFFECT['kind'] != 'loop':
             return None
@@ -1291,7 +1520,7 @@ class App:
     def loop_dir(self, digest, serial=None):
         """The folder of this photo's loop frames (its still's settings + the effect + its params), or None."""
         serial = serial or self.go_serial()
-        lp = self.loop_of(digest)
+        lp = self.loop_of(digest, serial)
         if not lp or not serial:
             return None
         mod, params = lp
@@ -1331,7 +1560,7 @@ class App:
         from PIL import Image
         serial = self.go_serial()
         d = self.loop_dir(digest, serial)
-        lp = self.loop_of(digest)
+        lp = self.loop_of(digest, serial)
         if not d or not lp or os.path.exists(os.path.join(d, 'loop.json')) or digest not in self.go_cfg['sources']:
             self.loop_status.pop(digest, None)
             return
@@ -1377,14 +1606,13 @@ class App:
         if name and (not effects.get(name) or effects.get(name).EFFECT['kind'] != 'loop'):
             return 'no such loop effect: %s' % name
         with self.lock:
-            all_ = self.go_cfg.setdefault('settings', {})
-            cur = all_.setdefault(digest, {})
+            all_ = self.go_own_edit(digest)
+            cur = all_[digest]
             if name:
                 cur['loop'] = {'name': name, 'params': effects.clean(name, params)}
             else:
                 cur.pop('loop', None)
-                if not cur:
-                    all_.pop(digest, None)
+                self.go_tidy(all_, digest)
         self.loop_status.pop(digest, None)
         self.go_save()
         self.loop_queue(digest)
@@ -1425,7 +1653,7 @@ class App:
             with open(os.path.join(d, 'loop.json'), encoding='utf-8') as f:
                 meta = json.load(f)
             frames = [np.asarray(Image.open(os.path.join(d, '%04d.png' % k)).convert('RGB')) for k in range(meta['frames'])]
-            if self.show.get('loop') == d and self.go_current() == digest and self.viewer.is_open:
+            if self.show.get('loop') == d and self.go_current() == digest and self.go_window_open():
                 self.viewer.set_loop(frames, meta['order'], meta['fps'])
         threading.Thread(target=load, daemon=True).start()
 
@@ -1487,7 +1715,7 @@ class App:
         if not srcs:
             msg = 'No photos found there'
         self.log(msg)
-        if active and self.viewer.is_open and self.show['shown'] is None:
+        if active and self.go_window_open() and self.show['shown'] in (None, 'empty', 'empty-making'):
             self.go_display()
         return msg
 
@@ -1509,7 +1737,7 @@ class App:
                 n += 1
             vid = '%s-v%d' % (base, n)
             self.go_cfg['sources'][vid] = self.go_cfg['sources'][digest]
-            for k in ('settings', 'durations', 'sways'):
+            for k in ('settings', 'settings_wide', 'durations', 'sways'):
                 if digest in self.go_cfg.get(k, {}):
                     self.go_cfg[k][vid] = json.loads(json.dumps(self.go_cfg[k][digest]))
             items = self.go_list()
@@ -1542,14 +1770,11 @@ class App:
         if digest not in self.go_cfg['sources']:
             return
         with self.lock:
-            all_ = self.go_cfg.setdefault('settings', {})
+            all_ = self.go_own_edit(digest)
             if reset:
                 keep = ('loop', 'render', 'crop', 'fit') if reset == 'keepcrop' else ('loop', 'render')
-                kept = {k: v for k, v in all_.get(digest, {}).items() if k in keep}
-                if kept:
-                    all_[digest] = kept
-                else:
-                    all_.pop(digest, None)
+                all_[digest] = {k: v for k, v in all_[digest].items() if k in keep}
+                self.go_tidy(all_, digest)
             else:
                 cur = all_.setdefault(digest, {})
                 for key, lo, hi in (('depthiness', 0.0, 0.5), ('soften', 0.0, 0.1), ('focus', 0.0, 1.0), ('pop', 0.0, 4.0), ('near', 0.2, 1.0), ('bokeh', 0.0, 1.0)):
@@ -1582,11 +1807,11 @@ class App:
                             cur[key] = True
                         else:
                             cur.pop(key, None)
-                if (settings or {}).get('fit') in ('crop', 'stretch'):
-                    if settings['fit'] == 'crop':
+                if (settings or {}).get('fit') in FITS:      # stored only when not the device's default
+                    if settings['fit'] == self.go_defaults(self.go_serial())['fit']:
                         cur.pop('fit', None)
                     else:
-                        cur['fit'] = 'stretch'
+                        cur['fit'] = settings['fit']
                 if 'crop' in (settings or {}):
                     c = settings['crop']
                     if c is None:
@@ -1594,8 +1819,7 @@ class App:
                     else:
                         cur['crop'] = [round(min(1, max(0, float(c[0]))), 4), round(min(1, max(0, float(c[1]))), 4),
                                        round(min(1, max(0.2, float(c[2]))), 3)]
-                if not cur:
-                    all_.pop(digest, None)
+                self.go_tidy(all_, digest)
             self.show['playing'] = False             # editing pauses the slideshow
             self.show['dev'] = None
         self.go_save()
@@ -1781,7 +2005,7 @@ class App:
         import numpy as np
         from PIL import Image
         d = self.go_current()
-        if not self.viewer.is_open:
+        if not self.go_window_open():                # closed, or the welcome card is on
             return
         dev = self.show.get('dev')                   # a video from the Portrait's own drive (dev_show)
         if dev and os.path.exists(dev):
@@ -1792,8 +2016,13 @@ class App:
                 self.show['shownAt'] = time.strftime('%H:%M:%S')
                 self.viewer.set_motion(0.0, 5.0)
             return
-        if d is None:
-            self.viewer.set_frame(np.zeros((8, 8, 3), np.uint8)); self.show['shown'] = None; self.show['loop'] = None
+        if d is None:                                # an empty playlist: the "empty" card (black while it is made)
+            if self.show['shown'] not in ('empty', 'empty-making') and self.go:
+                self.show['loop'] = None
+                x, y, w, h = self.go['rect']
+                self.viewer.set_frame(np.zeros((h, w, 3), np.uint8))   # the whole screen: no old hologram left
+                self.show['shown'] = 'empty-making'
+                threading.Thread(target=self.empty_show, args=(self.go['serial'],), daemon=True).start()
             return
         if is_dv(d):                                 # a Portrait-only video: its still, when the Portrait is live
             try:
@@ -1862,6 +2091,7 @@ class App:
             self.go_queue(nxt, priority=0)
 
     def go_open(self, open_=True):
+        self.splash = None                           # the welcome card (if on) gives way / closes with it
         if not open_:
             self.viewer.close()
             self.resume = {'open': False, 'index': self.show['index']}
@@ -1954,12 +2184,54 @@ class App:
                 pass
 
     def go_key(self, name):
+        if self.splash:                              # a key/button on the welcome card: Esc/Q closes it,
+            self.go_open(name not in ('esc', 'q'))   # any other starts the slideshow
+            return
         if name in ('left', 'right'):
             self.go_nav('prev' if name == 'left' else 'next')
         elif name == 'space':
             self.show['playing'] = not self.show['playing']; self.show['changed'] = time.time()
         elif name in ('esc', 'q'):
             self.go_open(False)
+        elif name == 'square':                       # 1st gen's ■: its action is a setting (Settings section)
+            self.square_press()
+
+    SQUARE_ACTIONS = [('compare', 'Compare with default (press again: your edit)'),
+                      ('hide', 'Hide this photo (the slideshow skips it) and go to the next'),
+                      ('close', 'Close the slideshow window'),
+                      ('none', 'Nothing')]
+
+    def square_action(self):
+        a = self.go_cfg.get('square', 'compare')
+        return a if a in dict(self.SQUARE_ACTIONS) else 'compare'
+
+    def square_press(self):
+        """The 1st gen's ■ button, as chosen in Settings. Every outcome goes to the log."""
+        act, dev, d = self.square_action(), self.go_devname(), self.go_current()
+        if act == 'compare':
+            on = not self.show.get('compare')
+            err = self.go_compare(on)
+            self.log('%s: ■ %s' % (dev, err or ('compare: the default version' if on else 'compare off: your edit')))
+        elif act == 'hide':
+            if d is None:
+                self.log('%s: ■ nothing to hide (the playlist is empty)' % dev)
+                return
+            err = self.pl_hide(self.go_cfg.get('active'), d, True)
+            self.log('%s: ■ %s' % (dev, err or 'hid %s (the slideshow skips it; untick Hide to bring it back)' % self.go_name(d, self.go_cfg['sources'].get(d))))
+            if not err:
+                self.go_nav('next')
+        elif act == 'close':
+            self.log('%s: ■ closed the slideshow window' % dev)
+            self.go_open(False)
+        else:
+            self.log('%s: ■ pressed (set to do nothing in Settings)' % dev)
+
+    def set_square(self, action):
+        if action not in dict(self.SQUARE_ACTIONS):
+            return 'unknown action: %s' % action
+        self.go_cfg['square'] = action
+        self.go_save()
+        self.log('the 1st-gen Looking Glass\'s ■ button now: %s' % dict(self.SQUARE_ACTIONS)[action])
 
     def go_interval(self, digest):
         """Seconds this photo stays on: its own time if set, else the slideshow's."""
@@ -2002,7 +2274,7 @@ class App:
             self.log('sway on the Go: %s for %s (%s%s)' % (
                 self.go_sway(d), os.path.basename(self.go_cfg['sources'].get(d, '')),
                 'its own setting' if own else "the slideshow's",
-                ', +-%.1f px' % amp if amp else '') + ('' if self.viewer.is_open else '; the Go window is closed'))
+                ', +-%.1f px' % amp if amp else '') + ('' if self.go_window_open() else '; the Go window is closed'))
 
     def fx_ctx(self, serial):
         """What a live effect knows about the display (effects/README.md)."""
@@ -2024,9 +2296,9 @@ class App:
     def go_ticker(self):
         while True:
             time.sleep(0.5)
-            if self.viewer.is_open:
+            if self.go_window_open():
                 self.go_remember()                   # saves the position once RESUME_EVERY has passed
-            if self.show['playing'] and self.viewer.is_open and \
+            if self.show['playing'] and self.go_window_open() and \
                     time.time() - self.show['changed'] >= self.go_interval(self.go_current()):
                 self.go_nav('next')
 
@@ -2051,7 +2323,7 @@ class App:
                        'hasQuilt': bool(sib.get('quilt')), 'hasPhoto': bool(sib.get('photo')), 'isSamsung': bool(sib.get('samsung')),
                        'hasDepthFile': bool(sib.get('rgbd') or sib.get('depth') or sib.get('samsung')), 'canDepth': bool(src) and self.kind(src, 'depth') not in (None, 'quilt'),
                        'error': self.go_errors.get(d), 'settings': gs, 'loop': self.loop_state(d), 'render': self.render_state(d),
-                       'custom': d in self.go_cfg.get('settings', {}),
+                       'custom': bool(self.go_own(d, serial)),
                        'shown': bool(self.show['shown']) and self.show['shown'] == self.go_frame(d, serial)})
         hid = self.go_hidden()
         for row in pl:
@@ -2071,12 +2343,13 @@ class App:
                 'devShown': bool(self.show.get('dev')),
                 'portraitLive': bool(self.go and self.device and self.go['serial'] == self.device['serial']),
                 'busyName': busy and os.path.basename(busy),
-                'open': self.viewer.is_open, 'index': self.show['index'] if pl else None,
+                'open': self.go_window_open(), 'index': self.show['index'] if pl else None,
                 'playing': self.show['playing'], 'queued': self.go_jobs.qsize(), 'busy': self.go_busy,
                 'shownAt': self.show.get('shownAt'), 'compare': bool(self.show.get('compare')),
                 'compareReady': bool(self.show.get('compare')) and os.path.exists(self.go_frame_default(self.show['compare'])),
                 'export': self.export_job, 'pack': getattr(self, 'pack_job', None),
-                'packDone': getattr(self, 'pack_done', None), 'cacheMB': self.go_cfg.get('cacheMB'), 'cacheUsedMB': self.cache_used(serial)}
+                'packDone': getattr(self, 'pack_done', None), 'cacheMB': self.go_cfg.get('cacheMB'), 'cacheUsedMB': self.cache_used(serial),
+                'square': self.square_action(), 'squareActions': self.SQUARE_ACTIONS}
 
     def cache_used(self, serial):
         folder = os.path.join(LIB, 'frames', serial or 'none')
@@ -2170,7 +2443,7 @@ class App:
             out.append({'digest': d, 'path': src, 'name': self.go_name(d, src), 'exists': os.path.exists(src),
                         'frame': bool(serial) and os.path.exists(self.go_frame(d, serial)),
                         'depth': bool(sib['rgbd'] or sib['depth'] or sib['samsung']) or os.path.exists(os.path.join(LIB, 'depth', '%s_%s.png' % (base_digest(d), s['model']))),
-                        'custom': d in self.go_cfg.get('settings', {}), 'lists': lists.get(d, [])})
+                        'custom': bool(self.go_own(d, serial)), 'lists': lists.get(d, [])})
         out.sort(key=lambda x: x['name'].lower())
         return {'serial': serial, 'items': out}
 
@@ -2550,6 +2823,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, a.browse(body.get('paths', [])))
         elif path == '/api/pl/new':
             return self.send(200, {'ok': True, 'id': a.pl_new(body.get('name'), body.get('copy'))})
+        elif path == '/api/go/square':
+            err = a.set_square(body.get('action'))
+            if err:
+                return self.send(200, {'error': err})
         elif path == '/api/pl/hide':
             err = a.pl_hide(body.get('pid') or a.go_cfg.get('active'), body.get('digest'), bool(body.get('hidden')))
             if err:
